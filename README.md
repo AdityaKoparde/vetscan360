@@ -342,6 +342,7 @@ then need its script trimmed to match.
   variables, dual-backend verification and rollback.
 - [`supabase/schema.sql`](supabase/schema.sql) — schema, constraints, indexes, RLS.
 - [`firestore.rules`](firestore.rules) — Firestore security rules.
+- [`.env.example`](.env.example) — every server variable, with its source.
 
 ## License
 

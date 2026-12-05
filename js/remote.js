@@ -73,6 +73,11 @@ export const pendingOps = () => readQueue().length;
  * Replay everything Supabase missed. Returns the number of changes that went
  * through. Safe to call after any successful write: the server upserts by id,
  * so replaying a change that already landed changes nothing.
+ *
+ * A refusal (400 / 403 / 404) will not change however often it is retried, so
+ * that entry is dropped: one stale operation used to sit at the head of the
+ * queue for ever and push real unsent writes out of it. Network failures, an
+ * expired token and provider errors (5xx) are kept and tried again.
  */
 export async function flushOutbox(token) {
   const list = readQueue();
@@ -83,10 +88,17 @@ export async function flushOutbox(token) {
     try {
       await sbCall(token, entry.op, entry.args);
       sent += 1;
-    } catch {
-      failed.push(entry);
+    } catch (err) {
+      if (worthRetrying(err)) failed.push(entry);
     }
   }
   writeQueue(failed);
   return sent;
 }
+
+const worthRetrying = (err) => {
+  const status = Number(err?.status || 0);
+  if (!status) return true; // the request never reached the server
+  if (status === 401 || status === 408 || status === 429) return true;
+  return status >= 500;
+};

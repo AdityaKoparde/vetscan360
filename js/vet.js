@@ -24,7 +24,7 @@ function note(msg) {
       registration in the applications collection. The seeded demo-day
       account (vet@vetscan360.test) is the single exemption, because it
       has no application record. */
-const DEMO_VET_EMAIL = "admin.vetscan360@gmail.com";
+const DEMO_VET_EMAIL = "vet@vetscan360.test";
 
 /* vet.html never signs anyone in, so the session has to be restored here.
    Firebase answers asynchronously — wait briefly before reading it. */
@@ -134,9 +134,16 @@ async function render() {
   $("#vet-list").querySelectorAll("[data-del]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const card = btn.closest("[data-id]");
-      if (!confirm("Remove this report from the vet panel? The owner can still view it in their history.")) return;
+      if (!confirm("Hide this report from the vet panel? The owner can still view it in their history.")) return;
       btn.disabled = true;
-      await deleteReport(card.dataset.id);
+      try {
+        const hidden = await deleteReport(card.dataset.id);
+        note(hidden ? "" : "Could not hide that report — neither database accepted the change.");
+      } catch (err) {
+        note(err?.message || "Could not hide that report.");
+      } finally {
+        btn.disabled = false;
+      }
       render();
     });
   });
@@ -195,10 +202,16 @@ async function renderApps() {
   $("#apps-list").querySelectorAll("[data-app-del]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const card = btn.closest("[data-app]");
-      if (!confirm("Remove this application from the queue? The applicant will not be approved.")) return;
+      if (!confirm("Hide this application from the queue? The record and its decision stay in both databases, and it can no longer be approved from here.")) return;
       btn.disabled = true;
-      const removed = await deleteApplication(card.dataset.app);
-      if (!removed) note("Only a site admin can remove an application.");
+      try {
+        const removed = await deleteApplication(card.dataset.app);
+        note(removed ? "" : "Only a site admin can hide an application.");
+      } catch (err) {
+        note(err?.message || "Could not hide that application.");
+      } finally {
+        btn.disabled = false;
+      }
       renderApps();
     });
   });

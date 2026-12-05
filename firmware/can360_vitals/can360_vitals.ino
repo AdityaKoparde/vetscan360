@@ -1,3 +1,33 @@
+// ============================================================================
+// VETSCAN 360 — Can360 vitals firmware (Tier 2)
+// Board: ESP32 Dev Module    Arduino IDE → Tools → Board → ESP32 Dev Module
+//
+// Wiring (per your Can360 circuit diagram, final — no servo):
+//   DS18B20  VCC → 3.3V | DQ → GPIO4 (with 4.7k pull-up to 3.3V) | GND → GND
+//   OLED     SDA → GPIO21 | SCL → GPIO22 | VCC → 3.3V | GND → GND  (I2C 0x3C)
+//   Buzzer   + → GPIO27 | GND → GND
+//
+// Behaviour: reads temperature → shows on OLED → beeps if out of range →
+//            POSTs the reading to Supabase (Tier 2). If Wi-Fi/POST fails,
+//            the OLED and buzzer keep working — that is the built-in fallback.
+//
+// Every row carries the fields the web app relies on:
+//   temp       °C — the table itself refuses anything outside 20–50
+//   species    lower case: cow | dog | cat   (matches js/pets.js)
+//   device_id  this collar's id — type the SAME id on the animal's record
+//   pet_id     optional, only when PET_ID is set below
+//   ts         filled in by the database (default now())
+//
+// There is no clock to sync any more: the database stamps the row, so the
+// collar only needs Wi-Fi before it can push.
+//
+// Schema and policies: supabase/schema.sql. The publishable key may INSERT a
+// reading and nothing else — it can never read the table back.
+//
+// Demo mode without a network: set CLOUD_PUSH to false. Readings are still
+// shown locally and printed to the Serial Monitor at 115200 baud.
+// ============================================================================
+
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <OneWire.h>
@@ -6,25 +36,42 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 
+// ------------------- CONFIG — FILL THESE IN (INSTALL.md §3) -------------------
 const char* WIFI_SSID = "YOUR_WIFI_SSID";
 const char* WIFI_PASS = "YOUR_WIFI_PASSWORD";
-const char* SUPABASE_URL             = "https://enoamxuuqvtuhochfzdw.supabase.co";
-const char* SUPABASE_PUBLISHABLE_KEY = "sb_publishable_pZWcGjRB_8AguRrZIq_6gA_0U-I2n7M";
-const char* DEVICE_ID = "CAN360-01";
-const char* PET_ID = "";
-const bool CLOUD_PUSH = true;
 
-#define ONE_WIRE_PIN   4 
+// Supabase → Settings → API Keys → Project URL and the PUBLISHABLE key
+// (`sb_publishable_…`; on a project that still has the legacy `anon` JWT, that
+// works too — same role). The publishable key is meant to be public: on this
+// table it can only INSERT. NEVER put the secret key (`sb_secret_…`) or the
+// legacy `service_role` key here — that one ignores every rule in schema.sql,
+// and anything flashed to an ESP32 can be read back out of the chip.
+const char* SUPABASE_URL             = "https://YOURPROJECT.supabase.co";
+const char* SUPABASE_PUBLISHABLE_KEY = "sb_publishable_...";
+
+// The id you type into "Collar / device ID" on the animal's record in the app.
+// A reading is only ever used for the animal whose record carries this id.
+const char* DEVICE_ID = "CAN360-01";
+
+// Leave empty to let the owner pick the animal on screen. Set it to pin this
+// collar to one animal only.
+const char* PET_ID = "";
+
+const bool CLOUD_PUSH = true;   // false = OLED + buzzer only, no network
+// ------------------------------------------------------------------------------
+
+#define ONE_WIRE_PIN   4     // DS18B20 DQ
 #define BUZZER_PIN     27
 #define SCREEN_W       128
 #define SCREEN_H       64
 #define SCREEN_ADDR    0x3C
 
-const float NORMAL_LO[] = { 38.0, 38.3, 38.1 };
+// Species normal ranges (°C) — same tables as js/cards.js
+const float NORMAL_LO[] = { 38.0, 38.3, 38.1 }; // cow, dog, cat
 const float NORMAL_HI[] = { 39.2, 39.2, 39.2 };
-const char* SPECIES_TAG[]  = { "cow", "dog", "cat" };
-const char* SPECIES_NAME[] = { "COW", "DOG", "CAT" };
-int speciesIndex = 0;
+const char* SPECIES_TAG[]  = { "cow", "dog", "cat" }; // what the web app expects
+const char* SPECIES_NAME[] = { "COW", "DOG", "CAT" }; // what the OLED shows
+int speciesIndex = 0;   // set this for the animal this collar is on
 
 OneWire oneWire(ONE_WIRE_PIN);
 DallasTemperature sensors(&oneWire);
@@ -69,20 +116,23 @@ void splash() {
 void loop() {
   unsigned long now = millis();
 
+  // --- read every 3s ---
   if (now - lastRead >= 3000) {
     lastRead = now;
     sensors.requestTemperatures();
     float t = sensors.getTempCByIndex(0);
-    if (t > -50) lastTemp = t;
+    if (t > -50) lastTemp = t;               // -127 = sensor fault, keep last value
     draw();
     Serial.printf("[%lu ms] temp=%.2f C  %s\n", now, lastTemp, lastStatus.c_str());
   }
 
+  // --- alert if outside species range ---
   if (!isnan(lastTemp) &&
       (lastTemp < NORMAL_LO[speciesIndex] || lastTemp > NORMAL_HI[speciesIndex])) {
     tone(BUZZER_PIN, 2200, 120); delay(150); noTone(BUZZER_PIN);
   }
 
+  // --- push to Supabase every 15s (Tier 2) ---
   if (CLOUD_PUSH && WiFi.status() == WL_CONNECTED &&
       !isnan(lastTemp) && now - lastPush >= 15000) {
     lastPush = now;
@@ -115,6 +165,11 @@ void draw() {
   display.print(lastStatus == "WiFi OK" ? "WiFi" : "loc");
   display.display();
 }
+
+// Supabase REST: POST one row into the `readings` table.
+// supabase/schema.sql allows the publishable key to INSERT only, the table
+// refuses a temperature outside 20–50 °C, and `ts` is stamped by the database —
+// so the collar needs no clock, only Wi-Fi.
 void pushReading(float temp) {
   String url = String(SUPABASE_URL) + "/rest/v1/readings";
 
@@ -129,7 +184,10 @@ void pushReading(float temp) {
   HTTPClient http;
   http.begin(url);
   http.addHeader("Content-Type", "application/json");
-
+  // `apikey` only. Publishable and secret keys are not JWTs, so repeating one
+  // as `Authorization: Bearer …` makes Supabase parse it as a token and answer
+  // 401 Invalid JWT. The gateway resolves this header to the anon role, which
+  // is the role schema.sql's insert policy is written for.
   http.addHeader("apikey", SUPABASE_PUBLISHABLE_KEY);
   http.addHeader("Prefer", "return=minimal");
   int code = http.POST(body);

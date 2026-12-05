@@ -43,6 +43,7 @@ const ID_RE = /^[A-Za-z0-9_.:@-]{1,128}$/;
 const PET_FIELDS = ["name", "breed", "sex", "deviceId", "archived"];
 const REPORT_HIDE_FIELDS = ["vetHidden"];
 const REPORT_VET_FIELDS = ["status", "vetName", "note", "vetAt"];
+const APPLICATION_HIDE_FIELDS = ["vetHidden"];
 
 class Fail extends Error {
   constructor(status, reason) {
@@ -140,19 +141,25 @@ async function selectRows(ctx, table, query) {
 
 /* The row shape each table keeps. `data` holds the record exactly as the app
    built it, so nothing is lost in translation; the extra columns exist only so
-   the database can filter and sort without reading every JSON document. */
+   the database can filter and sort without reading every JSON document.
+
+   `uid` is the owner to file the row under. A vet acting on somebody else's
+   report passes none: the row then keeps the owner it already carries instead
+   of being re-filed under an empty string, which used to drop the report out of
+   the owner's own history the moment a vet hid it or recorded a verdict. */
 function rowFor(table, record, uid) {
   const id = idArg(record?.id);
+  const ownerUid = uid || String(record?.ownerUid || record?.ownerKey || "");
   const createdAt = record?.createdAt ? new Date(record.createdAt) : new Date();
   const created_at = Number.isNaN(createdAt.getTime()) ? new Date().toISOString() : createdAt.toISOString();
   const data = { ...record, id };
   if (table === "pets") {
-    return { id, owner_uid: uid, data, created_at, archived: !!record.archived };
+    return { id, owner_uid: ownerUid, data, created_at, archived: !!record.archived };
   }
   if (table === "reports") {
     return {
       id,
-      owner_uid: uid,
+      owner_uid: ownerUid,
       pet_id: record?.petId ? String(record.petId).slice(0, 64) : null,
       status: ["confirmed", "visit"].includes(record?.status) ? record.status : "pending",
       data,
@@ -161,7 +168,7 @@ function rowFor(table, record, uid) {
   }
   return {
     id,
-    owner_uid: uid,
+    owner_uid: ownerUid,
     status: ["approved", "rejected"].includes(record?.status) ? record.status : "pending",
     data,
     created_at,
@@ -188,11 +195,16 @@ async function readOne(ctx, table, id, uid) {
 }
 
 /* Read, merge, write. The merge runs on the server so two devices editing
-   different fields of one animal cannot clobber each other's change. */
+   different fields of one animal cannot clobber each other's change. When the
+   caller is not the owner (a vet hiding or confirming a report) the row's own
+   owner is carried over untouched. */
 async function mergeData(ctx, table, id, patch, uid) {
-  const current = await readOne(ctx, table, id, uid);
-  if (!current) throw new Fail(404, "not-found");
-  return upsertData(ctx, table, { ...current, ...patch }, uid);
+  const scope = uid ? `&owner_uid=eq.${enc(uid)}` : "";
+  const res = await rest(ctx, `${table}?select=data,owner_uid&id=eq.${enc(id)}${scope}&limit=1`, { method: "GET" });
+  const row = (await rowsOf(res))[0];
+  if (!row?.data) throw new Fail(404, "not-found");
+  const owner = uid || String(row.owner_uid || row.data.ownerUid || row.data.ownerKey || "");
+  return upsertData(ctx, table, { ...row.data, ...patch }, owner);
 }
 
 async function isAdmin(ctx) {
@@ -279,11 +291,22 @@ const OPS = {
     return { item: found };
   },
 
+  /* Soft-hiding is queue housekeeping: the person who clicks × is an approved
+     vet, and the report belongs to somebody else. Scoping the read-merge-write
+     to the caller's uid turned every one of those into a 404, so the hide never
+     reached the primary store and the card came straight back on the next
+     render. The owner may still hide their own report. */
   "reports.hide": async (args, ctx) => {
     const id = idArg(args.id);
     const patch = pick(args.changes, REPORT_HIDE_FIELDS);
     if (patch.vetHidden === undefined) throw new Fail(400, "arg");
-    return { item: await mergeData(ctx, "reports", id, patch, ctx.uid) };
+    /* A flag, not free text: "false" and 0 both looked hidden to a truthiness
+       test in the panel. */
+    patch.vetHidden = patch.vetHidden === true || patch.vetHidden === "true";
+    const found = await readOne(ctx, "reports", id, "");
+    if (!found) throw new Fail(404, "not-found");
+    if (found.ownerUid !== ctx.uid) await gate(ctx, "vet");
+    return { item: await mergeData(ctx, "reports", id, patch, "") };
   },
 
   "reports.vetAct": async (args, ctx) => {
@@ -331,6 +354,19 @@ const OPS = {
         ""
       ),
     };
+  },
+
+  /* Taking a registration out of the queue is a soft hide, not a delete: the
+     paperwork and the decision stay in both databases, and the applicant's own
+     status still answers the vet gate. `applications.delete` below is the
+     destructive version and stays available to an admin. */
+  "applications.hide": async (args, ctx) => {
+    await gate(ctx, "admin");
+    const id = idArg(args.id);
+    const patch = pick(args.changes, APPLICATION_HIDE_FIELDS);
+    if (patch.vetHidden === undefined) throw new Fail(400, "arg");
+    patch.vetHidden = patch.vetHidden === true || patch.vetHidden === "true";
+    return { item: await mergeData(ctx, "applications", id, patch, "") };
   },
 
   "applications.delete": async (args, ctx) => {

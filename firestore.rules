@@ -45,9 +45,12 @@ service cloud.firestore {
                     && request.resource.data.ownerKey == request.auth.uid
                     && request.resource.data.status == 'pending'
                     && request.resource.data.petId is string;
+      // Hiding a reviewed report is done by the vet who reviewed it, so the
+      // approved vet must be able to set vetHidden too — an owner-only rule
+      // made every hide fail, and the card reappeared on the next render.
       allow update: if signedIn()
-                    && resource.data.ownerKey == request.auth.uid
-                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vetHidden']);
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vetHidden'])
+                    && (resource.data.ownerKey == request.auth.uid || isApprovedVet());
       allow update: if isApprovedVet()
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'vetName', 'note', 'vetAt'])
                     && request.resource.data.status in ['confirmed', 'visit'];

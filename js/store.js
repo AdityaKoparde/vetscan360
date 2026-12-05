@@ -433,23 +433,40 @@ export async function vetAct(id, { status, vetName, note }) {
   writeLS(LS_KEY, all);
 }
 
-/** Soft-hide a report from the vet panel queue while keeping owner history intact. */
+/**
+ * Soft-hide a report from the vet panel queue, keeping the owner's history whole.
+ *
+ * Both databases must agree: the queue is read from Supabase first, so a hide
+ * that only reached the Firestore copy came straight back. A failure now queues
+ * the change for replay instead of throwing out of the click handler (which
+ * left the × button dead and the card in place).
+ * Returns true when at least one store accepted it.
+ */
 export async function deleteReport(id) {
+  const key = String(id ?? "").trim();
+  if (!key) return false;
   if (USE_FIREBASE) {
+    let primary = false;
     if (sbOn()) {
       try {
-        await sb("reports.hide", { id, changes: { vetHidden: true } });
-      } catch { /* Supabase down: hide it in the backup and replay */ }
+        await sb("reports.hide", { id: key, changes: { vetHidden: true } });
+        primary = true;
+      } catch { /* Supabase down or refused: ask the backup, replay later */ }
     }
-    const f = await fbInit();
-    const doc = await findDocByField(f, "reports", "id", id);
-    if (!doc) return sbOn() ? true : false;
-    await f.updateDoc(doc.ref, { vetHidden: true });
-    if (sbOn()) queueOp("reports.hide", { id, changes: { vetHidden: true } });
-    return true;
+    let backup = false;
+    try {
+      const f = await fbInit();
+      const doc = await findDocByField(f, "reports", "id", key);
+      if (doc) {
+        await f.updateDoc(doc.ref, { vetHidden: true });
+        backup = true;
+      }
+    } catch { /* rules or network refused: the primary copy decides */ }
+    if (!primary && sbOn()) queueOp("reports.hide", { id: key, changes: { vetHidden: true } });
+    return primary || backup;
   }
   const all = readLS(LS_KEY, []);
-  const target = all.find((x) => x.id === id);
+  const target = all.find((x) => x.id === key);
   if (!target) return false;
   target.vetHidden = true;
   writeLS(LS_KEY, all);
@@ -767,7 +784,8 @@ export async function getMyApplication() {
 /**
  * Everything waiting for a decision — the approval queue.
  * Readable by site admins only (firestore.rules); anyone else gets an empty
- * list instead of an unhandled permission error in the panel.
+ * list instead of an unhandled permission error in the panel. Registrations
+ * an admin has hidden are kept (both databases still hold them) but not listed.
  */
 export async function listApplications() {
   if (USE_FIREBASE) {
@@ -775,15 +793,18 @@ export async function listApplications() {
       const f = await fbInit();
       const snap = await f.getDocs(f.collection(f.db, "applications"));
       return snap.docs.map((d) => d.data())
+        .filter((a) => !a.vetHidden)
         .sort((a, b) => (tsMillis(b?.createdAt) ?? 0) - (tsMillis(a?.createdAt) ?? 0));
     };
     if (sbOn()) {
-      try { return (await sb("applications.list")).items || []; }
-      catch { /* not an admin in Supabase yet, or it is down */ }
+      try {
+        const items = (await sb("applications.list")).items || [];
+        return items.filter((a) => !a.vetHidden);
+      } catch { /* not an admin in Supabase yet, or it is down */ }
     }
     try { return await fromBackup(); } catch { return []; }
   }
-  return readLS(LS_APPS, []);
+  return readLS(LS_APPS, []).filter((a) => !a.vetHidden);
 }
 
 /** Approve or reject. Resolves {ok, error} instead of throwing into the UI. */
@@ -815,27 +836,38 @@ export async function setApplicationStatus(id, status, reviewer) {
   return { ok: true };
 }
 
-/** Remove a vet application from the approval queue (spammed / unwanted). */
+/**
+ * Take a vet registration out of the approval queue.
+ *
+ * This is a soft hide, not a delete: the paperwork and the decision stay in
+ * both databases, and the applicant's own record still answers the vet gate.
+ * The queue simply stops listing it, so it can never be approved by accident.
+ */
 export async function deleteApplication(id) {
+  const key = String(id ?? "").trim();
+  if (!key) return false;
   if (USE_FIREBASE) {
+    let primary = false;
     if (sbOn()) {
       try {
-        await sb("applications.delete", { id });
-        const f = await fbInit();
-        await f.deleteDoc(f.doc(f.db, "applications", id)).catch(() => {});
-        return true;
-      } catch { /* Supabase refused: the backup below decides */ }
+        await sb("applications.hide", { id: key, changes: { vetHidden: true } });
+        primary = true;
+      } catch { /* Supabase down or refused: ask the backup, replay later */ }
     }
+    let backup = false;
     try {
       const f = await fbInit();
-      await f.deleteDoc(f.doc(f.db, "applications", id));
-      return true;
-    } catch { return false; }
+      await f.updateDoc(f.doc(f.db, "applications", key), { vetHidden: true });
+      backup = true;
+    } catch { /* rules or network refused: the primary copy decides */ }
+    if (!primary && sbOn()) queueOp("applications.hide", { id: key, changes: { vetHidden: true } });
+    return primary || backup;
   }
   const all = readLS(LS_APPS, []);
-  const next = all.filter((x) => x.id !== id);
-  if (next.length === all.length) return false;
-  writeLS(LS_APPS, next);
+  const a = all.find((x) => x.id === key);
+  if (!a) return false;
+  a.vetHidden = true;
+  writeLS(LS_APPS, all);
   return true;
 }
 
