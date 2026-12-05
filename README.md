@@ -348,5 +348,5 @@ then need its script trimmed to match.
 
 MIT — see [`LICENSE`](LICENSE).
 
-VETSCAN 360 was built as an IDT project (2026–27), VTU · CSBS, by Aditya B
+VETSCAN 360 was built as an IDT project (2026–27), VTU · CSBS, full software by Aditya B
 Koparde.
