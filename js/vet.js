@@ -24,7 +24,7 @@ function note(msg) {
       registration in the applications collection. The seeded demo-day
       account (vet@vetscan360.test) is the single exemption, because it
       has no application record. */
-const DEMO_VET_EMAIL = "vet@vetscan360.test";
+const DEMO_VET_EMAIL = "admin.vetscan360@gmail.com";
 
 /* vet.html never signs anyone in, so the session has to be restored here.
    Firebase answers asynchronously — wait briefly before reading it. */
