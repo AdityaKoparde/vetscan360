@@ -1,8 +1,22 @@
+// VETSCAN 360 — the Supabase side of the store, and the outbox that keeps
+// Firestore and Supabase in step.
+//
+// js/store.js asks Supabase first (through /api/data, which checks the account's
+// Firebase token and holds the database key server-side). Firestore is written
+// alongside as the backup. When Supabase cannot be reached the change goes to
+// Firestore and is dropped in the outbox here; the next successful call replays
+// it, so a Supabase outage delays a write instead of losing it.
+//
+// The outbox lives in localStorage on purpose: it must survive a reload, and it
+// holds the same records the person just typed, nothing secret.
+// ------------------------------------------------------------------
+
 import { USE_FIREBASE, DATA_SOURCE } from "./config.js";
 
 const LS_OUTBOX = "vetscan360.outbox";
 const MAX_OUTBOX = 40;
 
+/** True when pets, reports and registrations go to Supabase first. */
 export const supabasePrimary = () => Boolean(USE_FIREBASE) && DATA_SOURCE === "supabase";
 
 class RemoteError extends Error {
@@ -13,6 +27,7 @@ class RemoteError extends Error {
   }
 }
 
+/** POST /api/data with the account's Firebase token. Throws RemoteError. */
 export async function sbCall(token, op, args = {}) {
   if (!token) throw new RemoteError(401, "auth");
   let res;
@@ -42,9 +57,10 @@ const readQueue = () => {
 
 const writeQueue = (list) => {
   try { localStorage.setItem(LS_OUTBOX, JSON.stringify(list.slice(-MAX_OUTBOX))); }
-  catch {}
+  catch { /* storage full or blocked: the Firestore copy is still there */ }
 };
 
+/** Hold a change that Supabase did not accept, for the next successful call. */
 export function queueOp(op, args = {}) {
   const list = readQueue().filter((entry) => !(entry.op === op && entry.key === (args.id || args.pet?.id || args.report?.id)));
   list.push({ op, args, key: args.id || args.pet?.id || args.report?.id || "", at: Date.now() });
@@ -53,6 +69,11 @@ export function queueOp(op, args = {}) {
 
 export const pendingOps = () => readQueue().length;
 
+/**
+ * Replay everything Supabase missed. Returns the number of changes that went
+ * through. Safe to call after any successful write: the server upserts by id,
+ * so replaying a change that already landed changes nothing.
+ */
 export async function flushOutbox(token) {
   const list = readQueue();
   if (!list.length || !token) return 0;

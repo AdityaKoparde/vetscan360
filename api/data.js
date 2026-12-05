@@ -1,6 +1,45 @@
+// VETSCAN 360 — pets, reports and vet registrations on Supabase
+// ------------------------------------------------------------------
+// POST /api/data
+//   Authorization: Bearer <Firebase ID token>
+//   body: { "op": "pets.list" } etc.
+// → { ok: true, items: [...] } or { ok: true, item: {...} }
+//
+// Supabase is the primary store for everything a person creates in the app:
+// pets, screening reports and vet registrations. Firestore is kept in step from
+// the browser as the backup (js/store.js writes both), so either database can
+// answer on its own. Device readings have their own path — /api/readings — and
+// the collar writes those straight to Supabase with the publishable key.
+//
+// Why a server function instead of the browser talking to Supabase directly:
+// accounts are still Firebase, so a browser cannot present a Supabase session
+// and RLS has no `auth.uid()` to compare against. The token is verified here,
+// every query is scoped to the verified uid, and the service key never leaves
+// this function. The tables grant neither `anon` nor `authenticated` anything
+// (supabase/schema.sql), so this function is the only way in.
+//
+// Accounts themselves (email + password) stay in Firebase Auth. Two auth
+// providers cannot share a password, so there is nothing to mirror: the uid
+// this function verifies is the same uid both databases file the data under.
+//
+// Environment (Vercel → Settings → Environment Variables):
+//   SUPABASE_URL               https://<project>.supabase.co
+//   SUPABASE_SERVICE_ROLE_KEY  Settings → API Keys → SECRET key (`sb_secret_…`)
+//   FIREBASE_WEB_API_KEY       Firebase → Project settings → General → Web API key
+//
+// Reasons a call can fail, in `reason`:
+//   method · not-configured · auth · body · op · arg · not-found · forbidden
+//   · upstream · network
+// The provider's own error text is never returned to the browser.
+// ------------------------------------------------------------------
+
 const TIMEOUT_MS = 8000;
 const MAX_BODY = 4 * 1024 * 1024;
 const ID_RE = /^[A-Za-z0-9_.:@-]{1,128}$/;
+
+/* The fields a person may change on an animal, and on a report. Anything else
+   in the body is ignored, so a crafted request cannot rewrite owner_uid or a
+   vet verdict it has no right to. Mirrors firestore.rules. */
 const PET_FIELDS = ["name", "breed", "sex", "deviceId", "archived"];
 const REPORT_HIDE_FIELDS = ["vetHidden"];
 const REPORT_VET_FIELDS = ["status", "vetName", "note", "vetAt"];
@@ -20,6 +59,7 @@ const bearer = (req) => {
 
 const enc = (value) => encodeURIComponent(String(value));
 
+/* Vercel parses a JSON body for us; a bare Node request only has a stream. */
 function readBody(req) {
   const raw = req?.body;
   if (raw && typeof raw === "object" && !Buffer.isBuffer(raw)) return raw;
@@ -40,6 +80,7 @@ function idArg(value) {
   return id;
 }
 
+/* Google validates the token and hands back the account it belongs to. */
 async function verifyToken(idToken, firebaseKey) {
   const res = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseKey)}`,
@@ -54,6 +95,10 @@ async function verifyToken(idToken, firebaseKey) {
   return String(data?.users?.[0]?.localId || "");
 }
 
+/* One request to PostgREST. `apikey` only: a secret key (sb_secret_…) is not a
+   JWT, and sending it as `Authorization: Bearer …` gets it rejected as an
+   invalid JWT. The gateway resolves this header to service_role, which is what
+   reaches the tables — they grant the public roles nothing at all. */
 async function rest(ctx, path, init = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -93,6 +138,9 @@ async function selectRows(ctx, table, query) {
   return rowsOf(res);
 }
 
+/* The row shape each table keeps. `data` holds the record exactly as the app
+   built it, so nothing is lost in translation; the extra columns exist only so
+   the database can filter and sort without reading every JSON document. */
 function rowFor(table, record, uid) {
   const id = idArg(record?.id);
   const createdAt = record?.createdAt ? new Date(record.createdAt) : new Date();
@@ -120,6 +168,8 @@ function rowFor(table, record, uid) {
   };
 }
 
+/* Insert or replace by primary key. `merge-duplicates` keeps a replayed write
+   from the browser's outbox idempotent. */
 async function upsertData(ctx, table, record, uid) {
   const row = rowFor(table, record, uid);
   const res = await rest(ctx, `${table}?on_conflict=id`, {
@@ -137,6 +187,8 @@ async function readOne(ctx, table, id, uid) {
   return data[0] ?? null;
 }
 
+/* Read, merge, write. The merge runs on the server so two devices editing
+   different fields of one animal cannot clobber each other's change. */
 async function mergeData(ctx, table, id, patch, uid) {
   const current = await readOne(ctx, table, id, uid);
   if (!current) throw new Fail(404, "not-found");
@@ -173,6 +225,11 @@ function pick(source, keys) {
   return out;
 }
 
+/* ============================================================
+   The operations the browser may ask for. Every one is scoped to
+   the uid the token was verified for; none trusts an owner id
+   sent in the body.
+   ============================================================ */
 const OPS = {
   /* ---- pets ---- */
   "pets.list": async (args, ctx) => ({
@@ -189,11 +246,13 @@ const OPS = {
     const id = idArg(args.id);
     const patch = pick(args.changes, PET_FIELDS);
     if (!Object.keys(patch).length) throw new Fail(400, "arg");
-
+    /* Archiving is a flag, not free text: "yes", "false" and 0 all made an
+       animal vanish from a truthiness test in the panel. */
     if (patch.archived !== undefined) patch.archived = patch.archived === true || patch.archived === "true";
     return { item: await mergeData(ctx, "pets", id, patch, ctx.uid) };
   },
 
+  /* ---- reports ---- */
   "reports.upsert": async (args, ctx) => {
     const report = args.report && typeof args.report === "object" ? args.report : null;
     if (!report || !report.petId) throw new Fail(400, "arg");
@@ -235,10 +294,13 @@ const OPS = {
     return { item: await mergeData(ctx, "reports", id, { ...patch, vetAt: new Date().toISOString() }, "") };
   },
 
+  /* ---- vet registrations ---- */
   "applications.upsert": async (args, ctx) => {
     const id = idArg(args.application?.id ?? ctx.uid);
     if (id !== ctx.uid) throw new Fail(403, "forbidden");
     const existing = await readOne(ctx, "applications", id, ctx.uid);
+    /* An applicant may file and re-file their own paperwork while it is
+       pending. Once a human has decided, only an admin touches it. */
     if (existing && existing.status && existing.status !== "pending") {
       throw new Fail(403, "forbidden");
     }

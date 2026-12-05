@@ -1,3 +1,4 @@
+// VETSCAN 360 — owner/farmer flow: animal → photo → readings → signs → report
 import { SPECIES, CONDITIONS } from "./cards.js";
 import { screen } from "./rules.js";
 import { readingReasonText, speciesAgree } from "./pets.js";
@@ -13,10 +14,13 @@ const state = {
   tempC: null, hr: null, checked: new Set(), reading: null, lastOut: null,
 };
 
+/* Escape untrusted strings before they go near innerHTML. */
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* Photo comes from our own canvas, but a tampered store could hold anything. */
 const safePhoto = (src) => typeof src === "string" && /^data:image\/(jpeg|png|webp|gif);base64,/.test(src) ? src : "";
 
+/* ---------- step navigation ---------- */
 function goto(step) {
   document.querySelectorAll(".step").forEach((el) => el.classList.remove("active"));
   $(`#step-${step}`).classList.add("active");
@@ -26,6 +30,7 @@ document.querySelectorAll("[data-goto]").forEach((b) =>
   b.addEventListener("click", () => goto(b.dataset.goto))
 );
 
+/* ---------- animal records ---------- */
 function showPetErr(msg) {
   const el = $("#pet-err");
   if (!el) return;
@@ -40,6 +45,8 @@ function showSaveErr(msg) {
   el.hidden = !msg;
 }
 
+/* Only animals of the chosen species can be screened, so a dog report can
+   never be filed under a cow. */
 function petsForSpecies() {
   return state.pets.filter((p) => speciesAgree(p.species, state.species));
 }
@@ -115,6 +122,7 @@ $("#pet-save")?.addEventListener("click", async () => {
   }
 });
 
+/* ---------- species ---------- */
 async function selectSpecies(sp) {
   state.species = sp;
   state.pet = null;
@@ -138,9 +146,22 @@ document.querySelectorAll("[data-species]").forEach((btn) =>
   btn.addEventListener("click", () => { selectSpecies(btn.dataset.species); })
 );
 
-$("#photo-input").addEventListener("change", (e) => {
-  const file = e.target.files?.[0];
+/* ---------- photo ----------
+   Two sources, one handler. "Take a Photo" clicks the input that carries
+   `capture`, so a phone opens the camera; "Choose from Device" clicks a plain
+   file input, which opens the gallery or a file picker. Keeping them apart is
+   the whole point: one input with `capture` set never offers saved pictures.
+   On a laptop or PC there is no camera to hand to, so both open a file picker
+   and the photo can simply be picked from the device. */
+function usePhotoFile(file) {
   if (!file) return;
+  const err = $("#photo-err");
+  if (err) { err.hidden = true; err.textContent = ""; }
+  if (!/^image\//.test(file.type || "")) {
+    if (err) { err.hidden = false; err.textContent = `"${file.name || "That file"}" is not an image. Choose a photo, or take one with the camera.`; }
+    return;
+  }
+  // Downscale: keeps the stored image small enough for a database document.
   const img = new Image();
   const url = URL.createObjectURL(file);
   img.onload = () => {
@@ -156,11 +177,33 @@ $("#photo-input").addEventListener("change", (e) => {
     $("#photo-preview").height = c.height;
     $("#photo-preview").hidden = false;
     $("#photo-empty").hidden = true;
+    const cameraLabel = $("#photo-camera-label");
+    if (cameraLabel) cameraLabel.textContent = "Retake Photo";
     URL.revokeObjectURL(url);
   };
+  img.onerror = () => {
+    URL.revokeObjectURL(url);
+    if (err) { err.hidden = false; err.textContent = "That picture could not be read. Try another photo."; }
+  };
   img.src = url;
+}
+
+["#photo-input", "#photo-camera-input"].forEach((selector) => {
+  const input = $(selector);
+  if (!input) return;
+  input.addEventListener("change", (e) => {
+    usePhotoFile(e.target.files?.[0]);
+    // Clearing lets the same picture be chosen again and still fire `change`.
+    e.target.value = "";
+  });
 });
 
+$("#photo-camera")?.addEventListener("click", () => $("#photo-camera-input")?.click());
+$("#photo-choose")?.addEventListener("click", () => $("#photo-input")?.click());
+
+/* ---------- vitals from the device ---------- */
+/* A reading is only used for the animal it belongs to. If none matches, the
+   owner is told why and types the value instead — never a silent wrong number. */
 $("#use-live").addEventListener("click", async () => {
   const note = $("#live-note");
   if (!state.pet) {
@@ -181,6 +224,7 @@ $("#use-live").addEventListener("click", async () => {
   }
 });
 
+/* ---------- sign checklist (photo evidence) ---------- */
 function buildSignChecklist() {
   const mine = CONDITIONS.filter((c) => c.species === state.species);
   const seen = new Set();
@@ -202,6 +246,7 @@ function buildSignChecklist() {
   });
 }
 
+/* ---------- screening ---------- */
 $("#run-screen").addEventListener("click", () => {
   showPetErr("");
   if (!state.pet) {
@@ -269,8 +314,9 @@ function renderReport(out) {
   $("#r-vet").innerHTML = `<span class="badge badge-pending">Awaiting vet review</span>`;
 }
 
+/* ---------- save & share (gated: saving needs an account) ---------- */
 $("#save-report").addEventListener("click", () => {
-  if (!getUser()) {
+  if (!getUser()) {           // everything else stays open to visitors
     openAuth("in", { save: true });
     return;
   }
@@ -329,6 +375,7 @@ async function doSave() {
   }
 }
 
+/* ---------- account pill + sign-in dialog ---------- */
 const authDlg = $("#auth-dialog");
 let authMode = "in";
 let pendingSave = false;
@@ -379,6 +426,7 @@ function showAuthDone(title, text) {
 }
 $("#auth-done-close").addEventListener("click", () => { pendingSave = false; authDlg.close(); });
 
+/* Squeeze a proof photo down so two documents fit a Firestore document. */
 function shrinkImage(file, max = 1000, quality = 0.6) {
   return new Promise((resolve, reject) => {
     if (!/^image\//.test(file.type)) { reject(new Error(`"${file.name}" is not an image. Upload a photo or screenshot.`)); return; }
@@ -416,8 +464,10 @@ async function collectVetApplication() {
   return { role: "vet", name, regNo, clinic, city, phone, email: cleanEmailValue($("#auth-email").value), doc1, doc2 };
 }
 
+/* A vet account is created, but the registration is NEVER accepted outright:
+   documents are queued for review and the site admins are emailed. */
 async function registerVet() {
-  const proof = await collectVetApplication();
+  const proof = await collectVetApplication();   // validates fields and photos first
   await signUp($("#auth-email").value, $("#auth-pass").value);
 
   let saved = true, saveErr = "";
@@ -434,7 +484,8 @@ async function registerVet() {
     "Documents uploaded. Open the Vet panel, section 'Vet Registration Applications', to check them and approve or reject.",
   ]) : { sent: false };
 
-  await renderAuth(getUser());
+  await renderAuth(getUser());   // pill now reads "Vet application pending"
+
   if (!saved) {
     showAuthDone("Account created, but your documents were not saved",
       `${saveErr} Email the site admin with your council registration number and documents to finish verification.`);
@@ -456,7 +507,7 @@ $("#auth-form").addEventListener("submit", async (e) => {
     if (authMode === "in") {
       await signIn($("#auth-email").value, $("#auth-pass").value);
       authDlg.close();
-      if (pendingSave) { pendingSave = false; doSave(); }
+      if (pendingSave) { pendingSave = false; doSave(); }   // continue the save that was interrupted
       return;
     }
     const role = document.querySelector('input[name="role"]:checked')?.value || "owner";
@@ -486,6 +537,7 @@ document.querySelectorAll("[data-auth]").forEach((b) =>
 );
 $("#auth-out").addEventListener("click", () => signOut());
 
+/* ---------- one timeline per animal ---------- */
 const STATUS_BADGE = {
   pending: ["badge-pending", "Awaiting vet review"],
   confirmed: ["badge-ok", "Reviewed by vet"],
@@ -516,7 +568,7 @@ function petCard(pet, reports) {
   const temps = reports
     .map((r) => Number(r.tempC))
     .filter((n) => Number.isFinite(n))
-    .reverse();
+    .reverse(); // oldest → newest
   const trend = temps.length >= 2
     ? `<p class="trend"><b>Temperature trend:</b> ${temps.map((t) => t + " °C").join(" → ")}</p>`
     : "";
@@ -535,7 +587,7 @@ async function renderMyHistory(u) {
   if (!host) return;
   if (!u) { host.innerHTML = ""; return; }
 
-  if (!state.pets.length) { try { state.pets = await listPets(); } catch {} }
+  if (!state.pets.length) { try { state.pets = await listPets(); } catch { /* keep what we have */ } }
   const reports = await listMyReports().catch(() => []);
 
   const byPet = new Map();
@@ -570,7 +622,7 @@ async function renderAuth(u) {
   $("#auth-out").hidden = !u;
   const as = $("#auth-as");
 
-  if (state.species) await loadPets();
+  if (state.species) await loadPets();   // signing in can reveal more animals
 
   if (!u) {
     as.hidden = true;
@@ -592,6 +644,7 @@ async function renderAuth(u) {
 onAuth((u) => { renderAuth(u); });
 authInit();
 
+/* ---------- report lookup ---------- */
 $("#lookup").addEventListener("click", async () => {
   const id = $("#lookup-id").value.trim();
   const r = await getReport(id);
@@ -612,8 +665,11 @@ $("#lookup").addEventListener("click", async () => {
     </div>`;
 });
 
+/* ---------- boot ---------- */
 $("#print-report").addEventListener("click", () => window.print());
-
+// Brand mark returns home: on the Screen page it goes back to step 1
+// without reloading (keeps the signed-in session and any typed values);
+// from any other page it navigates to index.html.
 $("#brand-home").addEventListener("click", (e) => {
   if (/\/(index\.html)?$/.test(location.pathname)) {
     e.preventDefault();
@@ -622,6 +678,8 @@ $("#brand-home").addEventListener("click", (e) => {
   }
 });
 
+// Deep links: #cow / #dog / #cat jump to step 2 for that species;
+// #demo runs a sample cow screening so a report is one scan away on demo day.
 window.addEventListener("DOMContentLoaded", async () => {
   const hash = location.hash.slice(1);
   if (hash === "demo") {

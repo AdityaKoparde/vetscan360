@@ -238,6 +238,9 @@ input:hover, textarea:hover { border-color: var(--muted); }
 input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 
 /* upload */
+.photo-actions { margin-bottom: 4px; }
+.photo-actions .btn { display: inline-flex; align-items: center; gap: 8px; }
+.photo-actions .btn svg { width: 18px; height: 18px; flex: none; }
 .upload {
   display: flex; align-items: center; justify-content: center; min-height: 130px;
   border: 2px dashed var(--line-strong); border-radius: var(--radius); cursor: pointer;

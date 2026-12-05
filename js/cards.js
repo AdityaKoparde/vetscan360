@@ -1,9 +1,15 @@
+// VETSCAN 360 — Reference data
+// Reference temperature ranges: published veterinary normal values.
+// ⚠️ UNVALIDATED: flagged on every report as "reference-table based,
+//    awaiting veterinary validation" (no vet was available before Dec 1).
+// ------------------------------------------------------------------
+
 export const SPECIES = {
   cow: {
     id: "cow",
     label: "Cow / Cattle",
-    normalTemp: [38.0, 39.2],
-    normalHR: [48, 84],  
+    normalTemp: [38.0, 39.2],   // °C rectal
+    normalHR: [48, 84],         // bpm adult
     tempUnitNote: "rectal temperature",
   },
   dog: {
@@ -22,7 +28,11 @@ export const SPECIES = {
   },
 };
 
+// The locked 9 cards: 3 species × 3 conditions.
+// `signs` are the visible-sign checklist items (photo evidence).
+// `weight` = evidence points each ticked sign contributes.
 export const CONDITIONS = [
+  // ---------------- DOG ----------------
   {
     id: "canine-parvovirus",
     species: "dog",
@@ -35,7 +45,7 @@ export const CONDITIONS = [
       { id: "weakness", label: "Sudden weakness / refusing to stand", weight: 2 },
       { id: "appetite-loss", label: "Complete appetite loss", weight: 1 },
     ],
-    tempSensitivity: "high",
+    tempSensitivity: "high",      // strong fever signal
     tempNote: "Fever often present early; collapse later.",
     precaution: "Isolate the dog from other animals. Do not withhold water. Do not give any human medicine.",
     seeVetIf: "Any bloody diarrhoea, repeated vomiting, or lethargy — same day. Parvo progresses within hours.",
@@ -69,12 +79,13 @@ export const CONDITIONS = [
       { id: "hair-loss", label: "Circular or patchy hair loss", weight: 2 },
       { id: "sores", label: "Sores, crusts or pus", weight: 2 },
     ],
-    tempSensitivity: "low",
+    tempSensitivity: "low",       // usually normal temperature
     tempNote: "Temperature is usually normal — the photo carries this card.",
     precaution: "Keep the area clean and dry. Prevent licking with an e-collar if available. Bathe with a mild pet shampoo.",
     seeVetIf: "Spreading lesions, pus, or no improvement in 5 days. (Ringworm can spread to people.)",
   },
 
+  // ---------------- CAT ----------------
   {
     id: "feline-calicivirus",
     species: "cat",
@@ -127,6 +138,7 @@ export const CONDITIONS = [
     seeVetIf: "Lesions spreading, or any family member develops a circular rash — ringworm transfers to humans.",
   },
 
+  // ---------------- COW ----------------
   {
     id: "bovine-mastitis",
     species: "cow",

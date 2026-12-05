@@ -1,5 +1,25 @@
+// VETSCAN 360 — pet identity and reading attribution.
+//
+// Pure functions only: no DOM, no storage, no imports. tests/smoke.mjs runs
+// them under plain node, and js/store.js reuses the same rules so the browser
+// and the test can never disagree about what "this reading belongs to this
+// animal" means.
+//
+// Why this file exists: the first version of the app asked Firestore for the
+// newest document in `readings` and used it for whatever species was on
+// screen, so a cow's 40.1 °C could land on a dog's screening. A reading is
+// now usable only when it can be tied to one pet, its species agrees, and it
+// is recent enough to still describe that animal.
+// ------------------------------------------------------------------
+
+/** The species this app has reference ranges for. */
 export const PET_SPECIES = ["cow", "dog", "cat"];
 
+/**
+ * Words that map onto one screening group. "cattle" covers cow and buffalo:
+ * they share the bovine ranges, so a buffalo photo in a cow record is NOT a
+ * mismatch and must never be flagged as one.
+ */
 const ALIASES = {
   cow: ["cow", "cattle", "buffalo", "calf", "bull", "ox", "bovine", "gaay", "गाय", "म्हैस", "ಹಸು"],
   dog: ["dog", "puppy", "canine", "kutta", "कुत्रा", "नाय", "ನಾಯಿ"],
@@ -15,21 +35,28 @@ const SPECIES_LOOKUP = (() => {
   return map;
 })();
 
+/**
+ * "COW", "cattle", "Buffalo" → "cow"; "nonsense" → null.
+ * Hardware sends its own spelling, so normalise before comparing anything.
+ */
 export function normalizeSpecies(value) {
   if (value == null) return null;
   const key = String(value).trim().toLowerCase();
   if (!key) return null;
   if (SPECIES_LOOKUP.has(key)) return SPECIES_LOOKUP.get(key);
+  // Tolerate payloads like "cow (Holstein)" or "2 - dog".
   const first = key.split(/[\s/(),-]+/).filter(Boolean)[0];
   return (first && SPECIES_LOOKUP.get(first)) || null;
 }
 
+/** True when both describe the same screening group (cow ≈ buffalo). */
 export function speciesAgree(a, b) {
   const x = normalizeSpecies(a);
   const y = normalizeSpecies(b);
   return Boolean(x && y && x === y);
 }
 
+/** Firestore sends {seconds}, localStorage sends epoch ms, some code sends ISO. */
 export function tsMillis(ts) {
   if (ts == null) return null;
   if (typeof ts === "number") return Number.isFinite(ts) ? ts : null;
@@ -42,6 +69,7 @@ export function tsMillis(ts) {
   return Number.isNaN(ms) ? null : ms;
 }
 
+/** A reading older than this does not describe the animal in front of you. */
 export const DEFAULT_MAX_AGE_MIN = 15;
 
 /**
@@ -63,6 +91,8 @@ export function readingBelongsToPet(reading, pet, opts = {}) {
   const petDevice = String(pet.deviceId ?? "").trim().toLowerCase();
   const readingDevice = String(reading.deviceId ?? reading.device ?? "").trim().toLowerCase();
 
+  // An explicit pet id is the strongest claim: if it names another animal, the
+  // reading is refused even when the device id happens to match this one.
   if (readingPetId && petId && readingPetId !== petId) return { ok: false, reason: "other-pet" };
 
   const samePet = Boolean(readingPetId && petId && readingPetId === petId);
@@ -113,6 +143,7 @@ export function pickReadingForPet(readings, pet, opts = {}) {
   return { ok: false, reading: null, reason, at: null, temp: null };
 }
 
+/** Plain-language explanation of why a reading was not used. */
 export function readingReasonText(reason, pet) {
   const who = pet?.name ? pet.name : "this animal";
   switch (reason) {

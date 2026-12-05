@@ -1,8 +1,34 @@
+// VETSCAN 360 — optional AI photo check (client side)
+// ------------------------------------------------------------------
+// The photo goes to /api/vision, which asks Gemini to describe it. That server
+// route only observes: a species guess, a confidence, and visible signs taken
+// from the checklist the owner is already looking at.
+//
+// This file owns every decision, and the decisions are deliberately small:
+//   • the species the owner picked is NEVER changed by the AI;
+//   • a disagreement is only raised when the model is confident about what it
+//     saw and it disagrees with that choice;
+//   • a suggested sign is only OFFERED — it is ticked when the owner taps it,
+//     through the same checkbox app.js already listens to;
+//   • if the AI is missing, broken or unsure, the checklist works as before.
+//
+// Screening, scoring and every line of the report stay owned by rules.js.
+// ------------------------------------------------------------------
+
 import { SPECIES, CONDITIONS } from "./cards.js";
 import { normalizeSpecies, speciesAgree } from "./pets.js";
 
+/** Below this, a species guess is not strong enough to flag a disagreement. */
 export const MIN_MISMATCH_CONFIDENCE = 0.6;
 
+/**
+ * Compare what the photo shows with what the owner chose.
+ * Pure, exported, and the only place a mismatch verdict is decided.
+ *
+ * @param {{animal_visible?: boolean, species?: string, confidence?: number}|null} analysis
+ * @param {'cow'|'dog'|'cat'|null} selectedSpecies
+ * @returns {{state: 'none'|'no-animal'|'unsure'|'agree'|'mismatch', seen: string|null, confidence: number, text: string}}
+ */
 export function photoVerdict(analysis, selectedSpecies) {
   if (!analysis || typeof analysis !== "object") {
     return { state: "none", seen: null, confidence: 0, text: "" };
@@ -61,11 +87,14 @@ export function photoVerdict(analysis, selectedSpecies) {
   };
 }
 
+/* ---------------------------------------------------------------- UI ---- */
+
 const $ = (sel) => document.querySelector(sel);
 
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+/** The signs this species' checklist is showing, as {id, label} pairs. */
 function signOptions(species) {
   const seen = new Set();
   const out = [];
@@ -98,17 +127,22 @@ function init() {
     badge.className = `badge ${cls}`;
   };
 
+  /* A failed check still tells the owner what to do next; the provider's own
+     status code goes underneath so the person running the app can act on it. */
   function setFailure(badgeText, cls, message, detail) {
     setBadge(badgeText, cls);
     note.textContent = message;
     out.innerHTML = detail ? `<p class="muted">The AI service returned: ${esc(detail)}</p>` : "";
   }
 
+  /* The photo the app keeps is the downscaled JPEG it puts in the preview. */
   function photoData() {
     const src = preview.getAttribute("src") || "";
     return /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(src) ? src : "";
   }
 
+  /* The app writes the animal type it is screening into the breadcrumb, so read
+     it there rather than reaching into state app.js does not export. */
   function currentSpecies() {
     const label = ($("#species-chosen")?.textContent || "").trim();
     return Object.keys(SPECIES).find((sp) => SPECIES[sp].label === label) || null;
@@ -138,6 +172,8 @@ function init() {
     if (!box) return;
     if (!box.checked) {
       box.checked = true;
+      // app.js's own listener records the tick in the screening state; this
+      // module never writes that state directly.
       box.dispatchEvent(new Event("change", { bubbles: true }));
     }
     button.disabled = true;
@@ -248,11 +284,16 @@ function init() {
 
   runBtn.addEventListener("click", run);
 
+  // The app writes the downscaled photo into the preview after it reads the
+  // file, so watch that element instead of racing app.js's own listener.
   new MutationObserver(sync).observe(preview, { attributes: true, attributeFilter: ["src", "hidden"] });
 
+  // Choosing an animal type rebuilds the checklist; a previous description no
+  // longer applies to it.
   document.querySelectorAll("[data-species]").forEach((button) =>
     button.addEventListener("click", () => { setTimeout(sync, 0); }));
 
+  // Signs can be unticked and re-ticked by hand; keep the "add" buttons honest.
   signList.addEventListener("change", () => {
     out.querySelectorAll("[data-add-sign]").forEach((button) => {
       const box = [...signList.querySelectorAll('input[type="checkbox"]')].find((cb) => cb.value === button.dataset.addSign);

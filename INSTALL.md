@@ -43,7 +43,7 @@ Everything to install, in order, on **your Windows laptop**. Total download ≈ 
 
 ---
 
-## Hardware shopping list
+## Hardware shopping list (Fri 27 morning)
 
 | # | Item | Estimate |
 |---|---|---|

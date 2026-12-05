@@ -1,10 +1,13 @@
+// VETSCAN 360 — Vet panel
 import { DEMO } from "./config.js";
 import { listVetReports, vetAct, fmtDate, listApplications, setApplicationStatus,
          deleteReport, deleteApplication, getUser, getMyApplication, authInit, isLive } from "./store.js";
 
 const $ = (s) => document.querySelector(s);
+/* Escape untrusted strings before they go near innerHTML. */
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+/* Photo comes from our own canvas, but a tampered store could hold anything. */
 const safePhoto = (src) => typeof src === "string" && /^data:image\/(jpeg|png|webp|gif);base64,/.test(src) ? src : "";
 
 function note(msg) {
@@ -13,11 +16,21 @@ function note(msg) {
   el.textContent = msg || "";
   el.hidden = !msg;
 }
+
+/* ---------- access ----------
+   Two gates, never one:
+   1. the demo passcode, and
+   2. a VERIFIED vet account - the signed-in user must own an APPROVED
+      registration in the applications collection. The seeded demo-day
+      account (vet@vetscan360.test) is the single exemption, because it
+      has no application record. */
 const DEMO_VET_EMAIL = "vet@vetscan360.test";
 
+/* vet.html never signs anyone in, so the session has to be restored here.
+   Firebase answers asynchronously — wait briefly before reading it. */
 let authReady = null;
 async function currentVet() {
-  if (!authReady) authReady = authInit().catch(() => null); 
+  if (!authReady) authReady = authInit().catch(() => null); // first call also loads the Firebase modules
   await authReady;
   if (!isLive()) return getUser();
   for (let i = 0; i < 50 && !getUser(); i++) {
@@ -40,7 +53,7 @@ async function verifyVet() {
   return { ok: false, msg: "No verified veterinarian registration for " + email + ". Register as a veterinarian and wait for approval." };
 }
 
-let vetName = "Dr. (demo vet)";
+let vetName = "Dr. (demo vet)"; // recorded on every confirm / decision
 $("#unlock").addEventListener("click", async () => {
   const ok = $("#passcode").value === DEMO.vetPasscode;
   if (!ok) {
@@ -55,7 +68,7 @@ $("#unlock").addEventListener("click", async () => {
   vetName = gate.name;
   $("#lock-err").textContent = "";
   $("#lock").style.display = "none";
-  $("#panel").hidden = false;
+  $("#panel").hidden = false; // vet.html ships it hidden so it can never leak
   $("#panel").classList.add("active");
   note("");
   render();
@@ -129,6 +142,7 @@ async function render() {
   });
 }
 
+/* ---------- vet registration applications (admin approval queue) ---------- */
 const APP_STATUS = {
   pending:   { cls: "badge-pending", txt: "Awaiting your review" },
   approved:  { cls: "badge-ok",      txt: "Approved vet" },

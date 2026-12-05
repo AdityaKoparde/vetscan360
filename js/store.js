@@ -1,3 +1,13 @@
+// VETSCAN 360 — storage layer
+// USE_FIREBASE=false → localStorage (works offline, zero setup)
+// USE_FIREBASE=true  → Firestore (multi-device, vet confirms from another browser)
+// Both expose the same API, so flipping the flag changes nothing else.
+//
+// Every report and every device reading belongs to ONE pet. The matching rules
+// live in js/pets.js; nothing here hands out a reading without proving it
+// belongs to the animal being screened.
+// ------------------------------------------------------------------
+
 import { USE_FIREBASE, READINGS_SOURCE, DATA_SOURCE, firebaseConfig, ADMIN_EMAIL } from "./config.js";
 import { normalizeSpecies, pickReadingForPet, readingBelongsToPet, tsMillis } from "./pets.js";
 import { sbCall, queueOp, flushOutbox, supabasePrimary } from "./remote.js";
@@ -13,7 +23,7 @@ const readLS = (k, fallback) => {
 };
 const writeLS = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
-let fb = null;
+let fb = null; // { db, auth, au, ...firestore module }
 
 async function fbInit() {
   if (fb || !USE_FIREBASE) return fb;
@@ -27,8 +37,20 @@ async function fbInit() {
 
 export const isLive = () => USE_FIREBASE;
 
+/* ============================================================
+   Two databases, one record
+   ------------------------------------------------------------
+   Supabase is the primary store for pets, reports and vet
+   registrations. Every write goes there first and is copied into
+   Firestore; if Supabase cannot be reached the write goes to
+   Firestore and is queued in js/remote.js, then replayed on the
+   next successful call. Reads ask Supabase first and fall back to
+   Firestore, so the app keeps working while either is down and
+   both end up holding every record.
+   ============================================================ */
 const sbOn = () => supabasePrimary();
 
+/* One call to /api/data, plus a replay of anything Supabase missed. */
 async function sb(op, args = {}) {
   const token = (await firebaseIdToken()) || "";
   if (!token) throw new Error("Sign in to reach the primary store.");
@@ -37,6 +59,8 @@ async function sb(op, args = {}) {
   return data;
 }
 
+/* Copy one record into Firestore. Best effort on purpose: the primary already
+   has it, so a failure here is a delayed copy, never a lost record. */
 async function mirror(collectionName, record, docId = "") {
   try {
     const f = await fbInit();
@@ -47,13 +71,19 @@ async function mirror(collectionName, record, docId = "") {
     const doc = await findDocByField(f, collectionName, "id", record.id);
     if (doc) await f.setDoc(doc.ref, record, { merge: true });
     else await f.addDoc(f.collection(f.db, collectionName), record);
-  } catch {}
+  } catch { /* the backup lags; Supabase still has the record */ }
 }
 
+/* Firestore reports store createdAt as a server timestamp, a copy made from
+   Supabase has an ISO string — sort both by real time, not by shape. */
 const newestFirst = (a, b) => (tsMillis(b?.createdAt) ?? 0) - (tsMillis(a?.createdAt) ?? 0);
 
+/* Pets, reports and lookups all carry this one key, so a single equality
+   filter scopes them — no full-collection scans, no composite indexes. */
 export const ownerKey = (u = getUser()) => u?.uid || u?.email || LOCAL_OWNER;
 
+/* A document is found by its own `id` field (the app's human-readable code),
+   never by loading the collection and filtering in the browser. */
 async function findDocByField(f, collectionName, field, value) {
   const snap = await f.getDocs(
     f.query(f.collection(f.db, collectionName), f.where(field, "==", value), f.limit(1))
@@ -61,6 +91,11 @@ async function findDocByField(f, collectionName, field, value) {
   return snap.empty ? null : snap.docs[0];
 }
 
+/* ============================================================
+   Pets — the record a screening and a reading hang off.
+   Signed out: kept in this browser. Signed in: in the pets
+   collection under ownerKey = uid, so every device sees them.
+   ============================================================ */
 const newPetId = () =>
   "PET-" + Date.now().toString(36).toUpperCase() + Math.random().toString(36).slice(2, 6).toUpperCase();
 
@@ -82,6 +117,7 @@ function petRecord(pet) {
   };
 }
 
+/** Add an animal. Its species can never be changed silently later. */
 export async function createPet({ name, species, breed = "", sex = "unknown", deviceId = "" } = {}) {
   const clean = cleanText(name, 40);
   if (!clean) throw new Error("Give the animal a name — its reports and readings are filed under it.");
@@ -108,7 +144,7 @@ export async function createPet({ name, species, breed = "", sex = "unknown", de
         await sb("pets.upsert", { pet });
         await mirror("pets", pet);
         return pet;
-      } catch {}
+      } catch { /* Firestore keeps it and the outbox replays it below */ }
       const f = await fbInit();
       await f.addDoc(f.collection(f.db, "pets"), pet);
       queueOp("pets.upsert", { pet });
@@ -124,6 +160,8 @@ export async function createPet({ name, species, breed = "", sex = "unknown", de
   return pet;
 }
 
+/* Local animals are kept too: someone can screen before signing in, and those
+   records must not disappear the moment they sign in. Remote wins on a clash. */
 function mergePets(remote, local) {
   const byId = new Map();
   for (const pet of local) byId.set(pet.id, pet);
@@ -131,6 +169,7 @@ function mergePets(remote, local) {
   return [...byId.values()].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 }
 
+/** Every animal this account can screen, oldest first. */
 export async function listPets() {
   const local = readLS(LS_PETS, []).filter((p) => !p.archived);
   const u = getUser();
@@ -146,23 +185,27 @@ export async function listPets() {
     if (sbOn()) {
       try {
         const remote = ((await sb("pets.list")).items || []).filter((p) => !p.archived);
+        /* First load after switching databases: the animals filed while
+           Firestore was the only store are pushed up here, so a change of
+           primary never looks like losing everything. */
         if (!remote.length) {
           const backup = await fromBackup().catch(() => []);
           for (const pet of backup.slice(0, 50)) await sb("pets.upsert", { pet }).catch(() => {});
           if (backup.length) return mergePets(backup, local);
         }
         return mergePets(remote, local);
-      } catch { }
+      } catch { /* Supabase down: answer from the backup below */ }
     }
     try {
       return mergePets(await fromBackup(), local);
     } catch {
-      return local;
+      return local; // offline, or rules not deployed yet: local animals still work
     }
   }
   return local;
 }
 
+/** One animal by its id, or null. */
 export async function getPet(id) {
   const key = String(id ?? "").trim();
   if (!key) return null;
@@ -170,6 +213,7 @@ export async function getPet(id) {
   return all.find((p) => p.id === key) || null;
 }
 
+/** Edit the fields a person may change. A pet's species is fixed on purpose. */
 export async function updatePet(id, patch = {}) {
   const changes = {};
   if (patch.name !== undefined) {
@@ -193,7 +237,7 @@ export async function updatePet(id, patch = {}) {
         const doc = await findDocByField(f, "pets", "id", id);
         if (doc) await f.updateDoc(doc.ref, changes);
         return;
-      } catch {}
+      } catch { /* Supabase down: backup and replay below */ }
     }
     try {
       const f = await fbInit();
@@ -203,33 +247,39 @@ export async function updatePet(id, patch = {}) {
         if (sbOn()) queueOp("pets.update", { id, changes });
         return;
       }
-    } catch {}
+    } catch { /* fall through to this browser's copy */ }
   }
   const all = readLS(LS_PETS, []);
   const pet = all.find((p) => p.id === id);
   if (pet) { Object.assign(pet, changes); writeLS(LS_PETS, all); }
 }
 
+/** Archive an animal. Its reports and readings stay readable. */
 export async function deletePet(id) {
   const u = getUser();
   if (USE_FIREBASE && u?.uid) {
     if (sbOn()) {
       try {
         await sb("pets.update", { id, changes: { archived: true } });
-      } catch {}
+      } catch { /* Supabase down: archive in the backup and replay */ }
     }
     try {
       const f = await fbInit();
       const doc = await findDocByField(f, "pets", "id", id);
       if (doc) await f.updateDoc(doc.ref, { archived: true });
       if (sbOn()) queueOp("pets.update", { id, changes: { archived: true } });
-    } catch {}
+    } catch { /* still archive the local copy */ }
   }
   const all = readLS(LS_PETS, []);
   const pet = all.find((p) => p.id === id);
   if (pet) { pet.archived = true; writeLS(LS_PETS, all); }
 }
 
+/* ============================================================
+   Reports
+   ============================================================ */
+
+/** Save a screening report against one animal. Returns {id, record}. */
 export async function saveReport(report) {
   if (!report || !report.petId) {
     throw new Error("A report must belong to an animal. Choose or add the animal first.");
@@ -253,7 +303,7 @@ export async function saveReport(report) {
         await sb("reports.upsert", { report: record });
         await mirror("reports", record);
         return { id, record };
-      } catch {}
+      } catch { /* Firestore keeps it and the outbox replays it */ }
       const f = await fbInit();
       await f.addDoc(f.collection(f.db, "reports"), { ...record, createdAt: f.serverTimestamp() });
       queueOp("reports.upsert", { report: record });
@@ -269,6 +319,7 @@ export async function saveReport(report) {
   return { id, record };
 }
 
+/** All reports, newest first (the vet queue needs every owner's reports). */
 export async function listReports() {
   if (USE_FIREBASE) {
     const fromBackup = async () => {
@@ -278,18 +329,20 @@ export async function listReports() {
     };
     if (sbOn()) {
       try { return (await sb("reports.listAll")).items || []; }
-      catch {}
+      catch { /* not an approved vet yet, or Supabase is down */ }
     }
     return fromBackup();
   }
   return readLS(LS_KEY, []);
 }
 
+/** Reports visible in the Vet panel queue (excludes vet-dismissed items). */
 export async function listVetReports() {
   const all = await listReports();
   return all.filter((r) => !r.vetHidden);
 }
 
+/** Reports belonging to the currently signed-in user, newest first. */
 export async function listMyReports() {
   const u = getUser();
   if (!u) return [];
@@ -310,14 +363,15 @@ export async function listMyReports() {
       try {
         const items = (await sb("reports.listMine")).items || [];
         if (items.length) return items;
+        /* Empty on the primary: push up the reports filed before the switch. */
         const backup = await fromBackup().catch(() => []);
         for (const report of backup.slice(0, 50)) await sb("reports.upsert", { report }).catch(() => {});
         return backup;
-      } catch {}
+      } catch { /* Supabase down: answer from the backup */ }
     }
     try {
       return await fromBackup();
-    } catch {}
+    } catch { /* fall through to this browser's copy */ }
   }
   const all = readLS(LS_KEY, []);
   return all.filter((r) =>
@@ -326,6 +380,7 @@ export async function listMyReports() {
   );
 }
 
+/** One animal's timeline, newest first. */
 export async function listPetReports(petId) {
   const key = String(petId ?? "").trim();
   if (!key) return [];
@@ -333,23 +388,25 @@ export async function listPetReports(petId) {
   return all.filter((r) => r.petId === key);
 }
 
+/** Look a report up by its shared code. */
 export async function getReport(id) {
   const key = String(id ?? "").trim();
   if (!key) return null;
   if (USE_FIREBASE) {
     if (sbOn()) {
       try { return (await sb("reports.get", { id: key })).item || null; }
-      catch {}
+      catch { /* not the owner, or Supabase is down: try the backup */ }
     }
     try {
       const f = await fbInit();
       const doc = await findDocByField(f, "reports", "id", key);
       return doc ? doc.data() : null;
-    } catch {}
+    } catch { /* fall through */ }
   }
   return readLS(LS_KEY, []).find((r) => r.id === key) || null;
 }
 
+/** Vet action: confirm or request an in-person visit. */
 export async function vetAct(id, { status, vetName, note }) {
   if (!["confirmed", "visit"].includes(status)) throw new Error("Unknown vet decision.");
   const patch = { status, vetName, note: String(note ?? "").slice(0, 500) };
@@ -361,7 +418,7 @@ export async function vetAct(id, { status, vetName, note }) {
         const doc = await findDocByField(f, "reports", "id", id);
         if (doc) await f.updateDoc(doc.ref, { ...patch, vetAt: f.serverTimestamp() });
         return;
-      } catch {}
+      } catch { /* the mirror is retried through the backup below */ }
     }
     const f = await fbInit();
     const doc = await findDocByField(f, "reports", "id", id);
@@ -376,12 +433,13 @@ export async function vetAct(id, { status, vetName, note }) {
   writeLS(LS_KEY, all);
 }
 
+/** Soft-hide a report from the vet panel queue while keeping owner history intact. */
 export async function deleteReport(id) {
   if (USE_FIREBASE) {
     if (sbOn()) {
       try {
         await sb("reports.hide", { id, changes: { vetHidden: true } });
-      } catch {}
+      } catch { /* Supabase down: hide it in the backup and replay */ }
     }
     const f = await fbInit();
     const doc = await findDocByField(f, "reports", "id", id);
@@ -398,6 +456,11 @@ export async function deleteReport(id) {
   return true;
 }
 
+/* ============================================================
+   Device readings (Tier 2 hardware)
+   ============================================================ */
+
+/* The signed-in account's Firebase token, or "" when there is none. */
 async function firebaseIdToken() {
   if (!USE_FIREBASE) return "";
   try {
@@ -406,6 +469,15 @@ async function firebaseIdToken() {
   } catch { return ""; }
 }
 
+/* Readings live in Supabase, written by the collar with the public anon key.
+   The table grants that key INSERT and nothing else, so this app reads through
+   /api/readings: it checks the Firebase token above and queries with the
+   service role, and no database key is ever shipped to the browser.
+
+   `scope` ({petId, deviceId}) is the animal whose readings we want. It is sent
+   to the server so the database picks the rows: pulling the newest rows of
+   every collar and filtering here left the pet's own reading outside the
+   window once a few collars were pushing. */
 async function listReadingsFromSupabase(limit = 25, scope = null) {
   const token = await firebaseIdToken();
   if (!token) throw new Error("Sign in to read live readings.");
@@ -422,6 +494,8 @@ async function listReadingsFromSupabase(limit = 25, scope = null) {
 }
 
 async function listReadings(limit = 25, scope = null) {
+  // USE_FIREBASE=false is the offline demo: there is no backend to ask, and
+  // the demo harness stores its readings in this browser.
   if (READINGS_SOURCE === "supabase" && USE_FIREBASE) return listReadingsFromSupabase(limit, scope);
   if (USE_FIREBASE) {
     const f = await fbInit();
@@ -459,6 +533,7 @@ export async function getLatestReading(opts = {}) {
   return pickReadingForPet(readings, scope, { maxAgeMinutes: opts.maxAgeMinutes });
 }
 
+/** Recent readings that belong to one animal, newest first. */
 export async function listPetReadings(petId, limit = 50) {
   const pet = await getPet(petId);
   if (!pet) return [];
@@ -469,6 +544,11 @@ export async function listPetReadings(petId, limit = 50) {
   return readings.filter((r) => readingBelongsToPet(r, pet, { maxAgeMinutes: 60 * 24 * 30 }).ok);
 }
 
+/**
+ * Store a reading. Used by the demo harness and by anything replaying a device
+ * payload. A temperature outside a living mammal's range is refused rather
+ * than stored, so a sensor fault cannot poison a pet's history.
+ */
 export async function pushReading(reading) {
   const temp = Number(reading?.temp);
   if (!Number.isFinite(temp) || temp < 20 || temp > 50) {
@@ -492,6 +572,11 @@ export async function pushReading(reading) {
   return record;
 }
 
+/* ============================================================
+   Accounts — screening works signed out; only SAVING needs one.
+   USE_FIREBASE=false → local account book in this browser.
+   USE_FIREBASE=true  → Firebase Auth (Email/Password).
+   ============================================================ */
 const LS_USER = "vetscan360.user";
 const LS_ACCOUNTS = "vetscan360.accounts";
 
@@ -499,26 +584,27 @@ let authUser = null;
 const authListeners = new Set();
 
 const emitAuth = () =>
-  authListeners.forEach((cb) => { try { cb(authUser); } catch {} });
+  authListeners.forEach((cb) => { try { cb(authUser); } catch { /* listener broke; ignore */ } });
 
 export const getUser = () => authUser;
 
+/** Subscribe to auth changes; fires immediately with the current user. */
 export function onAuth(cb) { authListeners.add(cb); cb(authUser); return () => authListeners.delete(cb); }
 
 function setAuthUser(u) {
   authUser = u;
-  if (!USE_FIREBASE) writeLS(LS_USER, u);
+  if (!USE_FIREBASE) writeLS(LS_USER, u); // Firebase keeps its own session
   emitAuth();
 }
 
-
+/* Passwords for local accounts are stored as SHA-256 (never in plain text). */
 async function hashPw(pw, salt) {
   const data = new TextEncoder().encode(`${salt} ${pw}`);
   if (globalThis.crypto?.subtle) {
     const digest = await crypto.subtle.digest("SHA-256", data);
     return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
-  let h = 0;
+  let h = 0; // last-resort demo fallback (non-secure context only)
   for (const ch of String(data)) h = (h * 31 + ch.charCodeAt(0)) | 0;
   return `f${h}`;
 }
@@ -530,6 +616,7 @@ function validate(email, password) {
   if (String(password ?? "").length < 6) throw new Error("Password must be at least 6 characters.");
 }
 
+/* Firebase Auth codes → something a user can act on. */
 const fbAuthError = (e) => {
   const code = e?.code || "";
   return ({
@@ -546,6 +633,7 @@ const fbAuthError = (e) => {
   })[code] || e?.message || "Something went wrong. Try again.";
 };
 
+/** Restore the session on page load (Firebase) or read the local one. */
 export async function authInit() {
   if (USE_FIREBASE) {
     try {
@@ -555,7 +643,7 @@ export async function authInit() {
         emitAuth();
       });
     } catch {
-      authUser = null;
+      authUser = null; // config/network problem — run signed out, app still works
       emitAuth();
     }
     return;
@@ -603,11 +691,13 @@ export async function signUp(email, password) {
 
 export async function signOut() {
   if (USE_FIREBASE) {
-    try { const f = await fbInit(); await f.au.signOut(f.auth); } catch {}
+    try { const f = await fbInit(); await f.au.signOut(f.auth); } catch { /* fall through */ }
   }
   setAuthUser(null);
 }
 
+/* Firestore stores serverTimestamp() as a {seconds} object, localStorage as an
+   ISO string — render both the same way instead of showing "Invalid Date". */
 const toDate = (v) => (v && typeof v === "object" && typeof v.seconds === "number")
   ? new Date(v.seconds * 1000)
   : new Date(v);
@@ -615,12 +705,19 @@ const toDate = (v) => (v && typeof v === "object" && typeof v.seconds === "numbe
 export function fmtDate(v) { const d = toDate(v); return isNaN(d) ? "" : d.toLocaleString(); }
 export function fmtTime(v) { const d = toDate(v); return isNaN(d) ? "" : d.toLocaleTimeString(); }
 
+/* ============================================================
+   Vet registrations — never accepted automatically.
+   A vet signs up, their licence documents are stored for review,
+   the admins are emailed, and a human approves it from the Vet
+   panel. Owners are not queued: their account is active at once.
+   ============================================================ */
 const LS_APPS = "vetscan360.applications";
 const appDocId = (u) => u?.uid || u?.email || "";
 
 export const adminEmailReady = () =>
   /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(ADMIN_EMAIL) && !ADMIN_EMAIL.startsWith("PASTE_");
 
+/** Store a vet application (proof documents included) for admin review. */
 export async function submitVetApplication(app) {
   const id = appDocId(getUser());
   if (!id) throw new Error("Sign in first, then submit your documents.");
@@ -631,7 +728,7 @@ export async function submitVetApplication(app) {
         await sb("applications.upsert", { application: record });
         await mirror("applications", record, id);
         return record;
-      } catch {}
+      } catch { /* Firestore keeps it and the outbox replays it */ }
       const f = await fbInit();
       await f.setDoc(f.doc(f.db, "applications", id), record);
       queueOp("applications.upsert", { application: record });
@@ -648,6 +745,7 @@ export async function submitVetApplication(app) {
   return record;
 }
 
+/** The signed-in user's own application, if they registered as a vet. */
 export async function getMyApplication() {
   const u = getUser();
   if (!u) return null;
@@ -655,7 +753,7 @@ export async function getMyApplication() {
   if (USE_FIREBASE) {
     if (sbOn()) {
       try { return (await sb("applications.get")).item || null; }
-      catch {}
+      catch { /* Supabase down: try the backup */ }
     }
     try {
       const f = await fbInit();
@@ -666,6 +764,11 @@ export async function getMyApplication() {
   return readLS(LS_APPS, []).find((x) => x.id === id) || null;
 }
 
+/**
+ * Everything waiting for a decision — the approval queue.
+ * Readable by site admins only (firestore.rules); anyone else gets an empty
+ * list instead of an unhandled permission error in the panel.
+ */
 export async function listApplications() {
   if (USE_FIREBASE) {
     const fromBackup = async () => {
@@ -676,13 +779,14 @@ export async function listApplications() {
     };
     if (sbOn()) {
       try { return (await sb("applications.list")).items || []; }
-      catch {}
+      catch { /* not an admin in Supabase yet, or it is down */ }
     }
     try { return await fromBackup(); } catch { return []; }
   }
   return readLS(LS_APPS, []);
 }
 
+/** Approve or reject. Resolves {ok, error} instead of throwing into the UI. */
 export async function setApplicationStatus(id, status, reviewer) {
   if (!["approved", "rejected"].includes(status)) return { ok: false, error: "Unknown decision." };
   const patch = { status, reviewer: reviewer || "Panel admin", reviewedAt: new Date().toISOString() };
@@ -693,7 +797,7 @@ export async function setApplicationStatus(id, status, reviewer) {
         const f = await fbInit();
         await f.setDoc(f.doc(f.db, "applications", id), patch, { merge: true });
         return { ok: true };
-      } catch {}
+      } catch { /* Supabase refused: the backup below decides */ }
     }
     try {
       const f = await fbInit();
@@ -711,6 +815,7 @@ export async function setApplicationStatus(id, status, reviewer) {
   return { ok: true };
 }
 
+/** Remove a vet application from the approval queue (spammed / unwanted). */
 export async function deleteApplication(id) {
   if (USE_FIREBASE) {
     if (sbOn()) {
@@ -719,7 +824,7 @@ export async function deleteApplication(id) {
         const f = await fbInit();
         await f.deleteDoc(f.doc(f.db, "applications", id)).catch(() => {});
         return true;
-      } catch {}
+      } catch { /* Supabase refused: the backup below decides */ }
     }
     try {
       const f = await fbInit();
@@ -734,6 +839,12 @@ export async function deleteApplication(id) {
   return true;
 }
 
+/**
+ * Email the site admins about a new vet registration.
+ * Uses the free FormSubmit relay (no account, no cost). Set ADMIN_EMAIL in
+ * js/config.js and click the one-time activation link it emails you; until
+ * then the application still saves, only the email stays off.
+ */
 export async function notifyAdmins(subject, lines) {
   if (!adminEmailReady()) return { sent: false, reason: "no-admin-email" };
   try {

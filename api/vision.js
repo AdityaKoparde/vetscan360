@@ -1,15 +1,55 @@
+// VETSCAN 360 — server-side photo description (Gemini vision)
+// ------------------------------------------------------------------
+// POST /api/vision
+//   { image: "data:image/jpeg;base64,…", species: "cow", signs: [{ id, label }] }
+// → { ok: true, analysis: { animal_visible, species, confidence, signs, summary } }
+//
+// Why this lives on the server: a Gemini key in the browser is a public key.
+//
+// What it deliberately does NOT do:
+//   • it never chooses the species — the client compares what the photo shows
+//     against what the owner picked, and only flags a disagreement;
+//   • it never diagnoses, scores or names a disease;
+//   • it never ticks a sign — the client offers its findings and the owner
+//     confirms each one, so the rules engine stays owner-driven.
+//
+// Set GEMINI_API_KEY in the hosting environment (Vercel → Settings →
+// Environment Variables). GEMINI_MODEL is optional and defaults to Google's
+// gemini-flash-lite-latest alias, which always points at the current
+// Flash-Lite model instead of one pinned id Google can retire (the pinned
+// gemini-2.5-flash was shut down on 1 December 2026 and broke this route).
+// tests/vision.mjs fails if a retired id or a removed Gemini 3.x parameter
+// ever reaches the request again.
+//
+// When the AI cannot answer, the reply says why in `reason`:
+//   not-configured · denied · model · rejected · busy · timeout · network ·
+//   empty · unreadable · blocked · image · image-size · species
+// `detail` carries the provider's own status code (e.g. INVALID_ARGUMENT) so
+// the owner can tell a bad key from a retired model. The provider's message is
+// logged to the function logs and never returned to the browser.
+// ------------------------------------------------------------------
+
 const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models";
+// The -latest alias is hot-swapped by Google, so it never becomes a retired
+// id; pin a specific model with GEMINI_MODEL when a stable id is preferred.
 const DEFAULT_MODEL = "gemini-flash-lite-latest";
 const TIMEOUT_MS = 20000;
+
+// ~3.5 MB of base64 ≈ 2.6 MB of JPEG. The app sends a 640 px photo (~60 KB),
+// so anything this large is not a photo from this app.
 const MAX_IMAGE_CHARS = 3_500_000;
 const MAX_SIGNS = 24;
 const DATA_URL = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/;
+
+/* The client sends one of these three; older payloads and hardware spell it
+   their own way, so accept the usual aliases and nothing else. */
 const SPECIES_ALIASES = {
   cow: "cow", cattle: "cow", buffalo: "cow", calf: "cow",
   dog: "dog", cat: "cat",
 };
 const normalizeSpecies = (value) => SPECIES_ALIASES[String(value ?? "").trim().toLowerCase()] || null;
 
+/* Google's error status → the reason the client can act on. */
 const FAILURE_BY_STATUS = {
   INVALID_ARGUMENT: "rejected",
   FAILED_PRECONDITION: "rejected",
@@ -73,6 +113,7 @@ function sameOrigin(req) {
   }
 }
 
+/* Keep only signs the client actually offered, de-duplicated and trimmed. */
 function cleanSigns(raw) {
   if (!Array.isArray(raw)) return [];
   const out = [];
@@ -96,6 +137,7 @@ function readBody(req) {
 function clampConfidence(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
+  // Models sometimes answer 85 instead of 0.85.
   const scaled = n > 1 ? n / 100 : n;
   return Math.min(1, Math.max(0, scaled));
 }
@@ -116,6 +158,7 @@ export default async function handler(req, res) {
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
+    // Not an error for the owner: the checklist still works without any AI.
     res.status(503).json({ ok: false, reason: "not-configured" });
     return;
   }
@@ -168,6 +211,9 @@ export default async function handler(req, res) {
           ],
         }],
         generationConfig: {
+          // Gemini 3.x rejects temperature/topP/topK, and thinkingBudget is now
+          // thinkingLevel — "minimal" is already the flash-lite default, so it
+          // is left out rather than sent.
           maxOutputTokens: 1024,
           responseMimeType: "application/json",
           responseSchema: RESPONSE_SCHEMA,
@@ -183,6 +229,9 @@ export default async function handler(req, res) {
   }
 
   if (!upstream.ok) {
+    // Read the provider's error so the failure is diagnosable, but keep the
+    // message in the function logs: it can name the project, the key or the
+    // quota. Only the status code goes back to the browser.
     const failure = await upstream.json().catch(() => null);
     const status = String(failure?.error?.status || "").toUpperCase();
     console.error("vision: upstream refused the request", {
@@ -236,7 +285,7 @@ export default async function handler(req, res) {
   if (Array.isArray(raw?.signs)) {
     for (const item of raw.signs.slice(0, MAX_SIGNS)) {
       const id = String(item?.id ?? "").trim();
-      if (!offeredById.has(id)) continue;
+      if (!offeredById.has(id)) continue;            // not on the owner's list → drop it
       if (inspection.signs.some((s) => s.id === id)) continue;
       inspection.signs.push({
         id,

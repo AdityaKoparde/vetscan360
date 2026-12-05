@@ -1,3 +1,10 @@
+// VETSCAN 360 — Rules / reference-table screening engine
+// ------------------------------------------------------------------
+// Honest by design: NO computer vision, NO trained model.
+// Score = temperature evidence + ticked visible signs (photo evidence).
+// Every result carries its evidence, its limits, and a referral.
+// ------------------------------------------------------------------
+
 import { SPECIES, CONDITIONS } from "./cards.js";
 
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
@@ -38,19 +45,23 @@ export function screen({ species, tempC = null, hr = null, checkedSigns = [] }) 
     const matched = c.signs.filter((s) => checked.has(s.id));
     const signPoints = matched.reduce((sum, s) => sum + s.weight, 0);
 
+    // Low-sensitivity cards (skin/fungal) need PHOTO evidence — a fever alone
+    // must never flag a condition whose own note says "temperature is usually normal".
     if (c.tempSensitivity === "low" && signPoints === 0) return null;
 
+    // Temperature contributes only when this card is temperature-sensitive.
     const tempWeight = c.tempSensitivity === "high" ? temp.points
                      : c.tempSensitivity === "low"  ? Math.round(temp.points / 3)
                      : 0;
     const raw = signPoints + tempWeight;
     const maxPossible = c.signs.reduce((s, x) => s + x.weight, 0) + 4;
 
+    // Severity tiers (absolute score, then relative coverage)
     let severity = "low";
     if (raw >= 6) severity = "high";
     else if (raw >= 3) severity = "moderate";
     else if (raw >= 1) severity = "low";
-    else return null;
+    else return null; // no evidence at all — not shown
 
     const coverage = Math.round((raw / maxPossible) * 100);
     const confidence = clamp(Math.round(raw / maxPossible * 100), 5, 95);
@@ -80,6 +91,8 @@ export function screen({ species, tempC = null, hr = null, checkedSigns = [] }) 
 
   const anyTempProblem = temp.state === "high" || temp.state === "low";
 
+  // Safety net: vitals are abnormal but the user gave no photo evidence at all.
+  // Screening on a single number is weak, and we say so instead of implying health.
   const noPhotoEvidence = checked.size === 0;
 
   return {
@@ -88,10 +101,12 @@ export function screen({ species, tempC = null, hr = null, checkedSigns = [] }) 
     tempEvidence: temp.text,
     hrEvidence: hrEv.text,
     results: ranked,
+    // If vitals are abnormal but no card matched → still surface a general flag.
     generalFlag: anyTempProblem && noPhotoEvidence
       ? `Temperature is outside the normal range for ${SPECIES[species].label}, but no visible signs were provided to compare against. Screening on a single reading is weak evidence — this does NOT mean the animal is healthy. Add the photo checklist, and consult a veterinarian.`
       : null,
     noFindings: ranked.length === 0 && !anyTempProblem,
+    // The safety boundary, rendered on every single report.
     disclaimer:
       "PRELIMINARY SCREENING ONLY. This is not a diagnosis and not a prescription. " +
       "A qualified veterinarian must confirm diagnosis and treatment. " +
