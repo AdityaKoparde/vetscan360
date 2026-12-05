@@ -13,7 +13,6 @@ screening, never a diagnosis or prescription.** IDT project 2026-27, VTU · CSBS
 | `js/rules.js` |
 | `js/store.js` |
 | `firmware/can360_vitals/` |
-| `tests/smoke.mjs` |
 | `assets/fonts/` |
 
 ## Run it (no install needed)
