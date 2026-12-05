@@ -1,0 +1,69 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isApprovedVet() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/applications/$(request.auth.uid))
+        && get(/databases/$(database)/documents/applications/$(request.auth.uid)).data.status == 'approved';
+    }
+
+    // Pets — one owner only.
+    match /pets/{petId} {
+      allow read: if signedIn() && resource.data.ownerKey == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.ownerKey == request.auth.uid;
+      allow update, delete: if signedIn() && resource.data.ownerKey == request.auth.uid;
+    }
+
+    // Reports — the owner reads and files their own; vets read the queue and
+    // may only touch the verdict fields.
+    match /reports/{reportId} {
+      allow read: if signedIn()
+                  && (resource.data.ownerKey == request.auth.uid || isApprovedVet());
+      allow create: if signedIn()
+                    && request.resource.data.ownerKey == request.auth.uid
+                    && request.resource.data.status == 'pending'
+                    && request.resource.data.petId is string;
+      allow update: if signedIn()
+                    && resource.data.ownerKey == request.auth.uid
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['vetHidden']);
+      allow update: if isApprovedVet()
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'vetName', 'note', 'vetAt'])
+                    && request.resource.data.status in ['confirmed', 'visit'];
+      allow delete: if false;
+    }
+
+    match /readings/{readingId} {
+      allow read: if signedIn();
+      allow create: if request.resource.data.keys().hasAll(['temp', 'deviceId', 'ts'])
+                    && request.resource.data.temp is number
+                    && request.resource.data.temp >= 20
+                    && request.resource.data.temp <= 50
+                    && request.resource.data.deviceId is string;
+      allow update, delete: if false;
+    }
+
+    match /applications/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn()
+                    && request.auth.uid == uid
+                    && request.resource.data.status == 'pending';
+      allow update, delete: if isAdmin();
+    }
+
+    match /admins/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if false;
+    }
+  }
+}

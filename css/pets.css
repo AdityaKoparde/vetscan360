@@ -1,0 +1,44 @@
+/* Pet records: the animal block in the screening flow, and the per-animal
+   timeline on the first step. Kept separate from styles.css so the existing
+   theme stays untouched. */
+
+.pet-block { margin: 1.25rem 0; }
+.pet-block h2 { margin-top: 0; }
+.pet-block .row { align-items: flex-end; }
+
+.pet-history h3 { margin-top: 1.5rem; }
+.pet-list { display: grid; gap: 1rem; }
+
+.pet-card h3 {
+  margin: 0 0 .35rem;
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+
+.pet-card .timeline {
+  list-style: none;
+  margin: .75rem 0 0;
+  padding: 0;
+  display: grid;
+  gap: .6rem;
+}
+
+.pet-card .timeline li {
+  border-left: 3px solid currentColor;
+  padding: .1rem 0 .1rem .75rem;
+}
+
+.pet-card .timeline p { margin: .15rem 0; }
+
+.pet-card .trend {
+  font-variant-numeric: tabular-nums;
+  margin: .35rem 0 0;
+  /* long histories wrap instead of pushing the card sideways */
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 720px) {
+  .pet-list { grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+}

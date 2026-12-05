@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VETSCAN 360 — Vet Panel</title>
+<meta name="theme-color" content="#f4f2ec">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar">
+  <a class="brand" href="index.html" aria-label="VETSCAN 360 — go to the home page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="6.5" cy="10" r="2.1"/><circle cx="11" cy="6.4" r="2.1"/><circle cx="16.4" cy="6.9" r="2.1"/><circle cx="20" cy="11" r="2.1"/>
+      <path d="M14.4 11.4c-2.9 0-5.2 2.3-5.2 5 0 2.3 1.4 3.6 3.1 3.6h4.3c1.7 0 3.1-1.3 3.1-3.6 0-2.7-2.4-5-5.3-5z"/>
+    </svg>
+    VETSCAN <span>360</span> · Vet panel
+  </a>
+  <nav aria-label="Sections">
+    <a href="index.html">Screen</a>
+    <a href="vet.html" class="active">Vet panel</a>
+  </nav>
+</header>
+
+<main class="wrap" id="main">
+
+  <noscript>
+    <div class="alert alert-warn">This panel needs JavaScript. Please enable JavaScript and reload.</div>
+  </noscript>
+
+  <!-- LOCK -->
+  <section id="lock" class="lock">
+    <div class="card">
+      <h1>Veterinarian Sign-In</h1>
+      <p class="muted">Only registered veterinarians can confirm reports. A screening never becomes a diagnosis without this step.</p>
+      <label class="field">Passcode
+        <input id="passcode" name="passcode" type="password" placeholder="Enter passcode" autocomplete="off" spellcheck="false">
+      </label>
+      <button id="unlock" class="btn primary big">Unlock Panel</button>
+      <p id="lock-err" class="err" role="alert"></p>
+    </div>
+  </section>
+
+  <!-- PANEL — kept `hidden` until the verified-vet gate passes in vet.js,
+       so it cannot appear even if the stylesheet fails to load. -->
+  <section id="panel" class="step" hidden>
+    <h1>Reports Awaiting Review</h1>
+    <p class="muted">Confirming a report records your name, timestamp and note. You may also request an in-person visit.</p>
+    <p id="panel-note" class="err" role="status" aria-live="polite" hidden></p>
+    <div id="vet-list" class="vet-list" aria-live="polite"></div>
+    <div id="vet-empty" class="card" hidden>
+      <p><b>No reports yet.</b></p>
+      <p class="muted">File one from the Screen page to see it appear here — on demo day this is the second browser that proves the vet-approval flow.</p>
+    </div>
+
+    <h2>Vet Registration Applications</h2>
+    <p class="muted">New veterinarians are never accepted automatically. Check their council registration and degree documents below, then approve or reject. Approved vets get the <b>Verified vet</b> badge on the Screen page.</p>
+    <div id="apps-list" class="vet-list" aria-live="polite"></div>
+    <div id="apps-empty" class="card" hidden>
+      <p><b>No applications waiting.</b></p>
+      <p class="muted">A vet who registers from the Screen page lands here with their documents attached.</p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <p><b>VETSCAN 360</b> — the vet confirms diagnosis and treatment; the app never prescribes.</p>
+</footer>
+
+<script type="module" src="js/vet.js"></script>
+</body>
+</html>

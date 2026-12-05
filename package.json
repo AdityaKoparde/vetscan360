@@ -1,0 +1,12 @@
+{
+  "name": "vetscan360",
+  "version": "1.0.0",
+  "private": true,
+  "description": "VETSCAN 360 — preliminary animal health screening with veterinary approval",
+  "type": "module",
+  "scripts": {
+    "test": "node tests/smoke.mjs && node tests/vision.mjs && node tests/readings.mjs && node tests/data.mjs",
+    "start": "npx --yes serve -l 4173 ."
+  },
+  "license": "MIT"
+}

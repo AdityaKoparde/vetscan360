@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VETSCAN 360 — Preliminary Animal Health Screening</title>
+<meta name="theme-color" content="#f4f2ec">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/styles.css">
+<link rel="stylesheet" href="css/pets.css">
+</head>
+<body>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="topbar with-auth">
+  <a class="brand" id="brand-home" href="index.html" aria-label="VETSCAN 360 — go to the home page">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="6.5" cy="10" r="2.1"/><circle cx="11" cy="6.4" r="2.1"/><circle cx="16.4" cy="6.9" r="2.1"/><circle cx="20" cy="11" r="2.1"/>
+      <path d="M14.4 11.4c-2.9 0-5.2 2.3-5.2 5 0 2.3 1.4 3.6 3.1 3.6h4.3c1.7 0 3.1-1.3 3.1-3.6 0-2.7-2.4-5-5.3-5z"/>
+    </svg>
+    VETSCAN <span>360</span>
+  </a>
+  <nav aria-label="Sections">
+    <a href="index.html" class="active">Screen</a>
+    <a href="vet.html">Vet panel</a>
+  </nav>
+  <div class="auth-pill" id="auth-pill" data-state="out">
+    <span class="auth-note" id="auth-note">Sign in to save progress</span>
+    <span class="auth-as" id="auth-as" hidden></span>
+    <button class="btn sm secondary" type="button" data-auth="in">Sign in</button>
+    <button class="btn sm ghost" type="button" data-auth="up">Sign up</button>
+    <button class="btn sm ghost" type="button" id="auth-out" hidden>Sign out</button>
+  </div>
+</header>
+
+<main class="wrap" id="main">
+
+  <noscript>
+    <div class="alert alert-warn">This screening tool needs JavaScript to run the rules engine. Please enable JavaScript and reload.</div>
+  </noscript>
+
+  <!-- STEP 1: species -->
+  <section id="step-1" class="step active">
+    <h1>Preliminary Health Screening</h1>
+    <p class="lede">Select the animal. Screening takes about two minutes and ends with a report you can show your vet.</p>
+    <div class="species-grid">
+      <button class="species" data-species="cow">
+        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M16 13C11.5 11.5 7.5 8 5.5 3.5"/>
+          <path d="M32 13c4.5-1.5 8.5-5 10.5-9.5"/>
+          <path d="M11 21.5c-3.5.3-6.5-.8-8.5-3.2"/>
+          <path d="M37 21.5c3.5.3 6.5-.8 8.5-3.2"/>
+          <path d="M11.5 21c0-5 5.5-9 12.5-9s12.5 4 12.5 9v5c0 6.5-6 11.5-12.5 11.5S11.5 32.5 11.5 26z"/>
+          <ellipse cx="24" cy="31" rx="7.5" ry="4.5"/>
+          <circle cx="18" cy="22" r="1.6" fill="currentColor"/>
+          <circle cx="30" cy="22" r="1.6" fill="currentColor"/>
+          <path d="M21.5 31v2M26.5 31v2"/>
+        </svg>
+        <span>Cow / Cattle</span>
+      </button>
+      <button class="species" data-species="dog">
+        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M16 12.5c-4.5-2-9-.5-11 4.5s-.5 10.5 3 13"/>
+          <path d="M32 12.5c4.5-2 9-.5 11 4.5s.5 10.5-3 13"/>
+          <path d="M16 12.5c2.5-3 5.5-5 8-5s5.5 2 8 5v9c0 6.5-3.5 11.5-8 11.5s-8-5-8-11.5z"/>
+          <circle cx="20" cy="22" r="1.6" fill="currentColor"/>
+          <circle cx="28" cy="22" r="1.6" fill="currentColor"/>
+          <path d="M22 27.5h4l-2 2.5z"/>
+          <path d="M24 30c0 1.8-1.7 3.2-3.8 3.2M24 30c0 1.8 1.7 3.2 3.8 3.2"/>
+        </svg>
+        <span>Dog</span>
+      </button>
+      <button class="species" data-species="cat">
+        <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12.5 21 10 8.5l9.5 5.5"/>
+          <path d="M35.5 21 38 8.5l-9.5 5.5"/>
+          <path d="M12.5 21c0-6.5 5-11 11.5-11s11.5 4.5 11.5 11v4.5c0 6.5-5 11-11.5 11S12.5 32 12.5 25.5z"/>
+          <circle cx="19" cy="23" r="1.6" fill="currentColor"/>
+          <circle cx="29" cy="23" r="1.6" fill="currentColor"/>
+          <path d="M22 28.5h4l-2 2.5z"/>
+          <path d="M16.5 28 8.5 26M16.5 30.5 8.5 31.5M31.5 28l8-2M31.5 30.5l8 1"/>
+        </svg>
+        <span>Cat</span>
+      </button>
+    </div>
+    <div class="lookup-box card">
+      <h2>Check an Existing Report</h2>
+      <div class="row">
+        <input id="lookup-id" name="report-id" placeholder="e.g. VC-1A2B3C…" autocomplete="off" aria-label="Report ID, for example VC-1A2B3C">
+        <button id="lookup" class="btn secondary">Look Up</button>
+      </div>
+      <div id="lookup-out" aria-live="polite"></div>
+    </div>
+    <div id="my-history" class="pet-history" aria-live="polite"></div>
+  </section>
+
+  <!-- STEP 2: animal, photo, vitals, signs -->
+  <section id="step-2" class="step">
+    <p class="crumb">Screening: <b id="species-chosen"></b> <button class="link" data-goto="1">change</button></p>
+
+    <!-- Which animal? Every report and every device reading is filed against
+         one pet, so a cow's reading can never land on a dog's screening. -->
+    <section class="card pet-block" id="pet-block" aria-labelledby="pet-heading">
+      <h2 id="pet-heading">Which animal is this for?</h2>
+      <p class="muted">A report is always filed against one animal, so its history and its device readings stay together.</p>
+      <div class="row">
+        <label class="field">Saved animal
+          <select id="pet-select" name="pet">
+            <option value="">Choose an animal…</option>
+          </select>
+        </label>
+        <button id="pet-new" class="btn secondary" type="button" aria-expanded="false" aria-controls="pet-new-fields">+ Add an animal</button>
+      </div>
+      <div id="pet-new-fields" class="row" hidden>
+        <label class="field">Name
+          <input id="pet-name" name="pet-name" maxlength="40" placeholder="e.g. Lakshmi" autocomplete="off">
+        </label>
+        <label class="field">Collar / device ID (optional)
+          <input id="pet-device" name="pet-device" maxlength="32" placeholder="e.g. CAN360-01" autocomplete="off" spellcheck="false">
+        </label>
+        <button id="pet-save" class="btn primary" type="button">Save animal</button>
+      </div>
+      <p id="pet-note" class="muted" role="status" aria-live="polite"></p>
+      <p id="pet-err" class="err" role="alert" hidden></p>
+    </section>
+
+    <h2>1. Capture a Photo</h2>
+    <p class="muted">Good light, close-up. The photo is kept as evidence and drives the visible-sign checklist below.</p>
+    <label class="upload" for="photo-input">
+      <img id="photo-preview" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" hidden alt="animal photo preview">
+      <span id="photo-empty">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 8h3l1.6-2h6.8L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/>
+          <circle cx="12" cy="13.2" r="3.4"/>
+        </svg>
+        Tap to Take or Choose a Photo
+      </span>
+      <input id="photo-input" class="vh" type="file" accept="image/*" capture="environment">
+    </label>
+
+    <!-- Optional AI photo check. The route behind it only describes the photo
+         and offers signs; it never picks the species and never diagnoses. -->
+    <section id="vision-panel" class="card" aria-labelledby="vision-heading">
+      <div class="row">
+        <h2 id="vision-heading" style="margin:0;border:0;padding:0">AI photo check <span class="badge badge-pending" id="vision-badge">Optional</span></h2>
+        <button id="vision-run" class="btn secondary" type="button" disabled>Check the photo</button>
+      </div>
+      <p id="vision-note" class="muted">The AI describes what it can see and offers signs you can tick yourself. It never changes the animal type you chose and never gives a diagnosis.</p>
+      <div id="vision-out" aria-live="polite"></div>
+    </section>
+
+    <h2>2. Vital Readings</h2>
+    <p id="temp-hint" class="muted"></p>
+    <div class="row">
+      <label class="field">Temperature (°C)
+        <input id="temp-input" name="temperature" type="number" step="0.1" min="30" max="45" placeholder="38.5" inputmode="decimal">
+      </label>
+      <label class="field">Heart rate (bpm, optional)
+        <input id="hr-input" name="heart-rate" type="number" step="1" min="20" max="300" placeholder="—" inputmode="numeric">
+      </label>
+    </div>
+    <div class="row">
+      <button id="use-live" class="btn secondary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" width="18" height="18" style="vertical-align:-4px;margin-right:6px">
+          <circle cx="12" cy="17.5" r="2" fill="currentColor"/>
+          <path d="M8.6 15a4.8 4.8 0 0 1 6.8 0"/>
+          <path d="M6 12.2a8.5 8.5 0 0 1 12 0"/>
+        </svg>
+        Use Live Reading from Device
+      </button>
+      <span id="live-note" class="muted" aria-live="polite"></span>
+    </div>
+
+    <h2>3. What Can You See?</h2>
+    <p class="muted">Tick every sign visible in the photo. Each tick is weighted evidence — not a diagnosis.</p>
+    <div id="sign-list" class="check-grid"></div>
+
+    <button id="run-screen" class="btn primary big">Run Preliminary Screening</button>
+  </section>
+
+  <!-- STEP 3: report -->
+  <section id="step-4" class="step">
+    <h1>Preliminary Screening Report</h1>
+    <div class="meta card">
+      <div><b>Animal</b><span id="r-pet">—</span></div>
+      <div><b>Species</b><span id="r-species">—</span></div>
+      <div><b>Temperature</b><span id="r-temp">—</span></div>
+      <div><b>Heart rate</b><span id="r-hr">—</span></div>
+      <div><b>Generated</b><span id="r-time">—</span></div>
+      <div><b>Vet review</b><span id="r-vet">—</span></div>
+    </div>
+
+    <div id="notifiable-slot"></div>
+    <div id="r-flag"></div>
+    <div id="r-results" class="results"></div>
+
+    <div class="alert alert-info" id="r-disclaimer"></div>
+
+    <p id="save-err" class="err" role="alert" hidden></p>
+    <div class="row actions">
+      <button id="save-report" class="btn primary">Save &amp; Get Report ID</button>
+      <button id="print-report" class="btn secondary">Print</button>
+      <button class="btn ghost" data-goto="1">New Screening</button>
+    </div>
+    <div id="share-row" class="card share" hidden aria-live="polite">
+      <b>Report ID:</b> <code id="share-id"></code>
+      <p class="muted">Share this ID with your veterinarian: they can review and confirm it from the Vet panel.</p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <p><b>VETSCAN 360</b>: preliminary screening, never a diagnosis or prescription.</p>
+  <p class="muted">A qualified veterinarian confirms diagnosis and treatment. Reference-table based, awaiting veterinary validation.</p>
+</footer>
+
+<dialog id="auth-dialog" class="auth-dialog" aria-labelledby="auth-title">
+  <form id="auth-form" novalidate>
+    <h2 id="auth-title">Sign in</h2>
+    <p class="muted" id="auth-lede">Everything else works without an account. Signing in only saves your reports.</p>
+
+    <div id="auth-live">
+      <fieldset class="role-pick" id="role-pick" hidden>
+        <legend>I am registering as</legend>
+        <label class="role-opt">
+          <input type="radio" name="role" value="owner" checked>
+          <span><b>Pet owner / Farmer</b><small>Screen animals and save your reports. Active immediately.</small></span>
+        </label>
+        <label class="role-opt">
+          <input type="radio" name="role" value="vet">
+          <span><b>Veterinarian</b><small>Upload your licence documents. A site admin must approve your registration.</small></span>
+        </label>
+      </fieldset>
+
+      <label class="field">Email
+        <input id="auth-email" name="email" type="email" autocomplete="email" inputmode="email" spellcheck="false" required>
+      </label>
+      <label class="field">Password
+        <input id="auth-pass" name="password" type="password" autocomplete="current-password" minlength="6" required>
+      </label>
+
+      <div id="vet-fields" hidden>
+        <p class="muted">Proof of your veterinary position. Every field and both documents are required.</p>
+        <label class="field">Full name (as on your licence)
+          <input id="vet-name" name="vet-name" autocomplete="name" required>
+        </label>
+        <label class="field">Veterinary council registration number
+          <input id="vet-reg" name="vet-reg" placeholder="e.g. VCI/KA/2019/4471" spellcheck="false" required>
+        </label>
+        <label class="field">Clinic / hospital
+          <input id="vet-clinic" name="vet-clinic" required>
+        </label>
+        <label class="field">City
+          <input id="vet-city" name="vet-city" autocomplete="address-level2" required>
+        </label>
+        <label class="field">Phone (optional)
+          <input id="vet-phone" name="vet-phone" type="tel" inputmode="tel" autocomplete="tel">
+        </label>
+        <div class="row">
+          <label class="field">Council registration / licence (photo)
+            <input id="vet-doc1" name="vet-doc1" type="file" accept="image/*" required>
+          </label>
+          <label class="field">Degree certificate, BVSc / AVSc (photo)
+            <input id="vet-doc2" name="vet-doc2" type="file" accept="image/*" required>
+          </label>
+        </div>
+        <p class="muted">Your registration stays <b>pending</b> until a site admin checks these documents in the Vet panel.</p>
+      </div>
+
+      <p class="auth-err" id="auth-err" role="alert" hidden></p>
+      <div class="row">
+        <button class="btn primary" id="auth-submit" type="submit">Sign in</button>
+        <button class="btn secondary" id="auth-switch" type="button">Create account</button>
+        <button class="btn ghost" id="auth-cancel" type="button">Cancel</button>
+      </div>
+    </div>
+
+    <div id="auth-done" hidden>
+      <p class="auth-ok" id="auth-done-title"></p>
+      <p class="muted" id="auth-done-text"></p>
+      <div class="row">
+        <button class="btn primary" id="auth-done-close" type="button">Close</button>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+<script type="module" src="js/vision.js"></script>
+</body>
+</html>
