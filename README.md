@@ -342,11 +342,10 @@ then need its script trimmed to match.
   variables, dual-backend verification and rollback.
 - [`supabase/schema.sql`](supabase/schema.sql) — schema, constraints, indexes, RLS.
 - [`firestore.rules`](firestore.rules) — Firestore security rules.
-- [`.env.example`](.env.example) — every server variable, with its source.
 
 ## License
 
 MIT — see [`LICENSE`](LICENSE).
 
-VETSCAN 360 was built as an IDT project (2026–27), VTU · CSBS, full software by Aditya B
+VETSCAN 360 was built as an IDT project (2026–27), VTU · CSBS, by Aditya B
 Koparde.
