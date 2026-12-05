@@ -304,14 +304,18 @@ const schema = readFileSync(new URL("../supabase/schema.sql", import.meta.url), 
 ok(/export const DATA_SOURCE = "supabase"/.test(config), "the forward switch says Supabase first");
 {
   const primary = store.indexOf('sb("pets.upsert"');
-  const backup = store.indexOf('addDoc(f.collection(f.db, "pets")');
+  const backup = store.indexOf('f.doc(f.db, "pets", pet.id)');
   ok(primary > 0 && backup > primary, "a new animal reaches Supabase before Firestore");
 }
 {
   const primary = store.indexOf('sb("reports.upsert"');
-  const backup = store.indexOf('addDoc(f.collection(f.db, "reports")');
+  const backup = store.indexOf('f.doc(f.db, "reports", id)');
   ok(primary > 0 && backup > primary, "a report reaches Supabase before Firestore");
 }
+ok(/async function mirrorRef/.test(store) && /setDoc\(ref, record/.test(store),
+  "the backup is written under the record's own id, with no unauthorised lookup");
+ok(/mirrorUpdate\("pets"/.test(store),
+  "a pet edited from the primary is copied to the backup too");
 ok(/queueOp\("pets.upsert"/.test(store), "a failed primary write is queued for replay");
 ok(/queueOp\("reports.upsert"/.test(store), "a failed primary report write is queued too");
 ok(/sb\("reports\.hide"/.test(store), "the vet panel hides a report instead of deleting it");
