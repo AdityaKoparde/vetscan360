@@ -4,7 +4,6 @@
 #include <DallasTemperature.h>
 #include <Wire.h>
 #include <MAX30100_PulseOximeter.h>
-
 #include <hd44780.h>
 #include <hd44780ioClass/hd44780_I2Cexp.h>
 
@@ -12,8 +11,8 @@
 // WIFI HOTSPOT
 // =================================================
 
-const char* AP_SSID = "VETSCAN_360";
-const char* AP_PASS = "12345678";
+const char* AP_SSID = "YOUR_SSID_HERE";
+const char* AP_PASS = "YOUR_PASSWORD_HERE";
 
 WebServer server(80);
 
@@ -60,9 +59,9 @@ const char* SPECIES_NAME[] = {
   "CAT"
 };
 
-// DEMO ALERT LIMITS ONLY
+// DEMO ALERT LIMITS ONLY {Change readings here}
 const float TEMP_ALERT_LIMIT[] = {
-  27.0,  // COW
+  27.0,  // COW 
   29.0,  // DOG
   22.0   // CAT
 };
