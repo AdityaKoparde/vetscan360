@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https:/vetscan360.vercel.app/sitemap.xml
