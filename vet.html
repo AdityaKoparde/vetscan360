@@ -31,7 +31,6 @@
     <div class="alert alert-warn">This panel needs JavaScript. Please enable JavaScript and reload.</div>
   </noscript>
 
-  <!-- LOCK -->
   <section id="lock" class="lock">
     <div class="card">
       <h1>Veterinarian Sign-In</h1>
@@ -44,8 +43,6 @@
     </div>
   </section>
 
-  <!-- PANEL — kept `hidden` until the verified-vet gate passes in vet.js,
-       so it cannot appear even if the stylesheet fails to load. -->
   <section id="panel" class="step" hidden>
     <h1>Reports Awaiting Review</h1>
     <p class="muted">Confirming a report records your name, timestamp and note. You may also request an in-person visit.</p>
@@ -53,8 +50,6 @@
     <div id="vet-list" class="vet-list" aria-live="polite"></div>
     <div id="vet-empty" class="card" hidden>
       <p><b>No reports yet.</b></p>
-      <p class="muted">File one from the Screen page to see it appear here — on demo day this is the second browser that proves the vet-approval flow.</p>
-    </div>
 
     <h2>Vet Registration Applications</h2>
     <p class="muted">New veterinarians are never accepted automatically. Check their council registration and degree documents below, then approve or reject. Approved vets get the <b>Verified vet</b> badge on the Screen page.</p>
